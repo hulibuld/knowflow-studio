@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+from importlib import resources
 from pathlib import Path
 from typing import Dict, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFAULT_SUBTITLE_STYLE_PATH = (
-    Path(__file__).resolve().parents[2] / "templates" / "subtitle_style.json"
+    Path(__file__).resolve().parents[1] / "assets" / "subtitle_style.json"
 )
 
 
@@ -98,8 +99,18 @@ class SubtitleStyleConfig(BaseModel):
         return {"x": x, "y": y, "width": b.width_px, "height": b.height_px}
 
 
+def _read_default_subtitle_style_text() -> str:
+    try:
+        return resources.files("backend.assets").joinpath("subtitle_style.json").read_text(encoding="utf-8")
+    except Exception:
+        return DEFAULT_SUBTITLE_STYLE_PATH.read_text(encoding="utf-8")
+
+
 def load_subtitle_style(path: Path | str | None = None) -> SubtitleStyleConfig:
-    """Load and validate `templates/subtitle_style.json`."""
-    target = Path(path) if path is not None else DEFAULT_SUBTITLE_STYLE_PATH
-    data = json.loads(target.read_text(encoding="utf-8"))
+    """Load and validate packaged `subtitle_style.json` (or explicit custom path)."""
+    if path is not None:
+        raw = Path(path).read_text(encoding="utf-8")
+    else:
+        raw = _read_default_subtitle_style_text()
+    data = json.loads(raw)
     return SubtitleStyleConfig.model_validate(data)

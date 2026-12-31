@@ -1,17 +1,22 @@
-"""Milestone 0 Round-2 adversarial fuzz regression tests."""
+"""Milestone 0 Round-2 & external-review adversarial regression tests."""
 
 from __future__ import annotations
 
 import json
 import tempfile
 import unittest
+from importlib import resources
 from pathlib import Path
 
 from backend.core.hardware import verify_cache_integrity
 from backend.core.lock import JobLock
 from backend.core.security import Scrubber
 from backend.core.telemetry import CostGuard
-from backend.providers.llm.openai_compat import OpenAICompatClient
+from backend.providers.llm.openai_compat import (
+    ModelPricing,
+    OpenAICompatClient,
+    estimate_chat_cost_usd,
+)
 
 try:
     import pydantic  # noqa: F401
@@ -97,7 +102,7 @@ class TestM0Round2StdlibRegression(unittest.TestCase):
 
     def test_r3_ollama_local_empty_api_key_list_jobs_and_setup_exit_code(self) -> None:
         from backend.cli.main import main as cli_main
-        from backend.cli.setup import run_setup
+        from backend.cli.setup import FONT_SPECS, run_setup
         from backend.core.storage import atomic_write_json, list_jobs
 
         # 1. Local Ollama (127.0.0.1) works with empty api_key & omits Authorization header
@@ -131,17 +136,94 @@ class TestM0Round2StdlibRegression(unittest.TestCase):
             self.assertEqual(len(jobs_with_corrupt), 3)
             self.assertTrue(any(j.get("_corrupt") for j in jobs_with_corrupt))
 
-        # 3. setup generates pink-noise room tone + ambient pad & returns exit code 1 when unskipped font/render fails
+        # 3. FONT_SPECS have pinned official URLs & 64-hex SHA-256 digests
+        for spec in FONT_SPECS:
+            self.assertTrue(spec.default_url and spec.default_url.startswith("https://"))
+            self.assertIsNotNone(spec.expected_sha256)
+            self.assertEqual(len(spec.expected_sha256 or ""), 64)
+
+        # 4. setup splits command_ok vs cache_ready, marks starter_placeholder, returns exit code 1 on failure
         with tempfile.TemporaryDirectory() as td:
             ok_res = run_setup(cache_dir=td, skip_render=True, skip_fonts=True, skip_audio=False)
+            self.assertTrue(ok_res["command_ok"])
             self.assertTrue(ok_res["ok"])
-            self.assertTrue((Path(td) / "audio/bgm/room_tone_cc0.wav").exists())
-            self.assertTrue((Path(td) / "audio/bgm/ambient_pad_cc0.wav").exists())
-            self.assertTrue((Path(td) / "audio/sfx/soft_tick_cc0.wav").exists())
+            self.assertFalse(ok_res["cache_ready"])
+            self.assertTrue(ok_res["partial_check"])
+            self.assertEqual(ok_res["skipped_steps"], ["render", "fonts"])
 
-            # Without --skip-fonts and without font source, CLI must return non-zero exit code (1)
-            rc = cli_main(["setup", "--cache-dir", td, "--skip-render", "--skip-audio"])
+            manifest = json.loads((Path(td) / "manifest.json").read_text(encoding="utf-8"))
+            audio_by_id = {a["asset_id"]: a for a in manifest["audio"]}
+            self.assertFalse(audio_by_id["cc0_room_tone_minus55dbfs"]["starter_placeholder"])
+            self.assertTrue(audio_by_id["cc0_ambient_pad_bgm"]["starter_placeholder"])
+            self.assertTrue(audio_by_id["cc0_soft_tick_sfx"]["starter_placeholder"])
+
+            empty_fonts = Path(td) / "empty_fonts"
+            empty_fonts.mkdir()
+            rc = cli_main(
+                [
+                    "setup",
+                    "--cache-dir",
+                    td,
+                    "--font-source-dir",
+                    str(empty_fonts),
+                    "--skip-render",
+                    "--skip-audio",
+                ]
+            )
             self.assertEqual(rc, 1)
+
+    def test_r4_cjk_token_estimate_retry_after_scrubber_precision_and_packaged_assets(self) -> None:
+        # 1. Conservative CJK input token estimation (~1.2 tokens/char)
+        pricing = ModelPricing(input_per_1m_usd=1.0, output_per_1m_usd=0.0)
+        est = estimate_chat_cost_usd(
+            [{"role": "user", "content": "汉" * 1000}],
+            max_output_tokens=1,
+            pricing=pricing,
+        )
+        self.assertAlmostEqual(est, 1200 / 1_000_000.0, places=9)
+
+        # 2. HTTP 429 honors Retry-After header; fallback backoff scales beyond 2s
+        slept: list[float] = []
+        attempt_box = {"n": 0}
+
+        def retry_transport(req, timeout_s):
+            attempt_box["n"] += 1
+            if attempt_box["n"] == 1:
+                return 429, {"Retry-After": "7"}, b'{"error":"rate_limit"}'
+            if attempt_box["n"] == 2:
+                return 429, {}, b'{"error":"rate_limit"}'
+            return 200, {}, b'{"choices":[{"message":{"content":"recovered"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}'
+
+        client = OpenAICompatClient(
+            api_key="",
+            base_url="http" + "://127.0.0.1:11434/v1",
+            max_retries=2,
+            backoff_base_s=4.0,
+            max_backoff_s=16.0,
+            transport=retry_transport,
+            sleep_fn=slept.append,
+        )
+        out = client.chat_completion([{"role": "user", "content": "hi"}])
+        self.assertEqual(out.content, "recovered")
+        self.assertEqual(len(slept), 2)
+        self.assertAlmostEqual(slept[0], 7.0, places=3)
+        self.assertGreaterEqual(slept[1], 6.5)  # 4.0 * 2**1 = 8.0 with jitter
+
+        # 3. Scrubber does not mangle normal log fields & ignores short registered secrets (<6 chars)
+        scrubber = Scrubber(secrets=["ok", "a", "real_secret_token_99"])
+        log_line = "beat key=ch01_b01 token=的 status=ok real_secret_token_99 token=long_ascii_secret_value_1234"
+        cleaned = scrubber.scrub_text(log_line)
+        self.assertIn("key=ch01_b01", cleaned)
+        self.assertIn("token=的", cleaned)
+        self.assertIn("status=ok", cleaned)
+        self.assertNotIn("real_secret_token_99", cleaned)
+        self.assertNotIn("long_ascii_secret_value_1234", cleaned)
+
+        # 4. Packaged read-only assets accessible via importlib.resources
+        sub_txt = resources.files("backend.assets").joinpath("subtitle_style.json").read_text(encoding="utf-8")
+        poly_txt = resources.files("backend.assets").joinpath("polyphones.yaml").read_text(encoding="utf-8")
+        self.assertIn("Noto Sans CJK SC", sub_txt)
+        self.assertIn("大宛", poly_txt)
 
 
 @unittest.skipUnless(HAS_PYDANTIC, "Pydantic v2 not installed in this Python runtime")

@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import email.utils
 import json
 import math
 import os
+import random
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from backend.core.security import Scrubber, build_default_scrubber
 from backend.core.telemetry import CostCategory, CostGuard
 
 DEFAULT_OPENAI_BASE = "https://api.openai.com/v1"
+
+TransportResponse = Union[Tuple[int, bytes], Tuple[int, Mapping[str, str], bytes]]
 
 
 @dataclass(frozen=True)
@@ -49,9 +54,9 @@ def estimate_chat_cost_usd(
     max_output_tokens: int,
     pricing: ModelPricing,
 ) -> float:
-    """Conservative pre-call token/cost estimate (1 token ~ 2 chars for CJK-heavy prompts)."""
+    """Conservative pre-call token/cost estimate (~1.2 tokens/char for CJK-heavy prompts)."""
     total_chars = sum(len(str(m.get("content", ""))) for m in messages)
-    est_in_tokens = max(1, total_chars // 2)
+    est_in_tokens = max(1, math.ceil(total_chars * 1.2))
     est_out_tokens = max(1, int(max_output_tokens))
     return (
         est_in_tokens * pricing.input_per_1m_usd + est_out_tokens * pricing.output_per_1m_usd
@@ -70,6 +75,37 @@ def compute_actual_cost_usd(
     ) / 1_000_000.0
 
 
+def parse_retry_after_seconds(
+    headers: Mapping[str, str],
+    *,
+    max_retry_after_s: float = 30.0,
+) -> Optional[float]:
+    """Parse HTTP `Retry-After` (delta-seconds or HTTP-date), clamped to `[0, max_retry_after_s]`."""
+    raw: Optional[str] = None
+    for k, v in headers.items():
+        if str(k).lower() == "retry-after":
+            raw = str(v).strip()
+            break
+    if not raw:
+        return None
+    try:
+        secs = float(raw)
+        if math.isfinite(secs):
+            return max(0.0, min(max_retry_after_s, secs))
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        if math.isfinite(delta):
+            return max(0.0, min(max_retry_after_s, delta))
+    except Exception:
+        return None
+    return None
+
+
 class OpenAICompatClient:
     """Minimal zero-dependency OpenAI-compatible `/chat/completions` client."""
 
@@ -84,8 +120,12 @@ class OpenAICompatClient:
         scrubber: Optional[Scrubber] = None,
         timeout_s: float = 90.0,
         max_retries: int = 2,
+        backoff_base_s: float = 1.0,
+        max_backoff_s: float = 16.0,
+        max_retry_after_s: float = 30.0,
         allow_empty_api_key: bool = False,
-        transport: Optional[Callable[[urllib.request.Request, float], tuple[int, bytes]]] = None,
+        transport: Optional[Callable[[urllib.request.Request, float], TransportResponse]] = None,
+        sleep_fn: Optional[Callable[[float], None]] = None,
     ) -> None:
         self.api_key = (api_key if api_key is not None else (os.environ.get("OPENAI_API_KEY") or "")).strip()
         self.scrubber = scrubber or build_default_scrubber(extra_secrets=[self.api_key] if self.api_key else None)
@@ -104,14 +144,30 @@ class OpenAICompatClient:
             raise ValueError(f"timeout_s must be finite and > 0, got {timeout_s!r}")
         self.timeout_s = float(timeout_s)
         self.max_retries = max(0, int(max_retries))
+        self.backoff_base_s = max(0.0, float(backoff_base_s))
+        self.max_backoff_s = max(0.0, float(max_backoff_s))
+        self.max_retry_after_s = max(0.0, float(max_retry_after_s))
         self._transport = transport
+        self._sleep = sleep_fn or time.sleep
 
-    def _default_transport(self, req: urllib.request.Request, timeout_s: float) -> tuple[int, bytes]:
+    def _default_transport(
+        self, req: urllib.request.Request, timeout_s: float
+    ) -> Tuple[int, Dict[str, str], bytes]:
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                return int(getattr(resp, "status", 200)), resp.read()
+                hdrs = {k.lower(): v for k, v in resp.headers.items()} if resp.headers else {}
+                return int(getattr(resp, "status", 200)), hdrs, resp.read()
         except urllib.error.HTTPError as exc:
-            return int(exc.code), exc.read()
+            hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+            return int(exc.code), hdrs, exc.read()
+
+    def _compute_backoff_s(self, attempt: int, headers: Optional[Mapping[str, str]] = None) -> float:
+        if headers:
+            retry_after = parse_retry_after_seconds(headers, max_retry_after_s=self.max_retry_after_s)
+            if retry_after is not None:
+                return retry_after
+        base = min(self.max_backoff_s, self.backoff_base_s * (2**attempt))
+        return base * random.uniform(0.85, 1.15)
 
     def chat_completion(
         self,
@@ -164,12 +220,17 @@ class OpenAICompatClient:
         last_err: Optional[str] = None
         for attempt in range(self.max_retries + 1):
             try:
-                status, raw_body = transport_fn(req, self.timeout_s)
+                raw_resp = transport_fn(req, self.timeout_s)
+                if len(raw_resp) == 3:
+                    status, resp_headers, raw_body = raw_resp
+                else:
+                    status, raw_body = raw_resp
+                    resp_headers = {}
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 reason = getattr(exc, "reason", exc)
                 last_err = self.scrubber.scrub_text(f"Network error: {reason}")
                 if attempt < self.max_retries:
-                    time.sleep(min(2.0, 0.3 * (2**attempt)))
+                    self._sleep(self._compute_backoff_s(attempt))
                     continue
                 raise RuntimeError(f"OpenAI-compat request failed: {last_err}") from None
 
@@ -226,7 +287,7 @@ class OpenAICompatClient:
             safe_body = self.scrubber.scrub_text(raw_body.decode("utf-8", errors="replace"))[:400]
             last_err = f"HTTP {status}: {safe_body}"
             if status in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                time.sleep(min(2.0, 0.3 * (2**attempt)))
+                self._sleep(self._compute_backoff_s(attempt, resp_headers if status == 429 else None))
                 continue
             raise RuntimeError(f"OpenAI-compat request failed: {last_err}")
 

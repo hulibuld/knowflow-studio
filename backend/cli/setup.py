@@ -2,12 +2,13 @@
 
 Provisions:
 1. Render runtime strictly per ADR-001 (preset: `playwright-cdp`; final lock pending S0-2).
-2. `Noto Sans CJK SC` (`Regular` + `Bold` weights only) + `OFL.txt` + SHA-256 verification
-   (from `--font-source-dir` local directory or `--font-base-url` / `KNOWFLOW_FONT_BASE_URL`).
+2. `Noto Sans CJK SC` (`Regular` + `Bold` weights only) + `OFL.txt` + pinned SHA-256 verification
+   (defaults to official `notofonts/noto-cjk` `Sans2.004` release; overridable via
+   `--font-source-dir` or `--font-base-url` / `KNOWFLOW_FONT_BASE_URL`).
 3. Explicit CC0 BGM/SFX starter pack:
    - `audio/bgm/room_tone_cc0.wav`: true `-55 dBFS` Voss-McCartney pink noise (2s loopable)
-   - `audio/bgm/ambient_pad_cc0.wav`: gentle warm CC0 synth chord pad (4s with fade-in/out for BGM ducking tests)
-   - `audio/sfx/soft_tick_cc0.wav`: crisp subtle UI/transition tick (0.12s)
+   - `audio/bgm/ambient_pad_cc0.wav`: starter placeholder synth pad (4s, replace before M1-6 prod video)
+   - `audio/sfx/soft_tick_cc0.wav`: starter placeholder UI tick (0.12s, replace before M1-6 prod video)
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ from backend.core.storage import atomic_write_bytes, atomic_write_json, sha256_b
 ADR_001_RENDER_STACK = "playwright-cdp"
 ADR_001_STATUS = "proposed_pending_s0_2_live_benchmark"
 
+NOTO_CJK_RELEASE_TAG = "Sans2.004"
+_NOTO_RAW_BASE = f"https://raw.githubusercontent.com/notofonts/noto-cjk/{NOTO_CJK_RELEASE_TAG}"
+
 
 @dataclass(frozen=True)
 class CacheAssetSpec:
@@ -43,6 +47,8 @@ class CacheAssetSpec:
     filename: str
     license: str
     expected_sha256: Optional[str] = None
+    default_url: Optional[str] = None
+    starter_placeholder: bool = False
 
 
 FONT_SPECS: List[CacheAssetSpec] = [
@@ -52,6 +58,8 @@ FONT_SPECS: List[CacheAssetSpec] = [
         rel_path="fonts/NotoSansCJKsc-Regular.otf",
         filename="NotoSansCJKsc-Regular.otf",
         license="OFL-1.1",
+        expected_sha256="2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+        default_url=f"{_NOTO_RAW_BASE}/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
     ),
     CacheAssetSpec(
         asset_id="noto_sans_cjk_sc_bold",
@@ -59,6 +67,8 @@ FONT_SPECS: List[CacheAssetSpec] = [
         rel_path="fonts/NotoSansCJKsc-Bold.otf",
         filename="NotoSansCJKsc-Bold.otf",
         license="OFL-1.1",
+        expected_sha256="b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a",
+        default_url=f"{_NOTO_RAW_BASE}/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf",
     ),
     CacheAssetSpec(
         asset_id="noto_sans_cjk_ofl",
@@ -66,6 +76,8 @@ FONT_SPECS: List[CacheAssetSpec] = [
         rel_path="fonts/OFL.txt",
         filename="OFL.txt",
         license="OFL-1.1",
+        expected_sha256="6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
+        default_url=f"{_NOTO_RAW_BASE}/LICENSE",
     ),
 ]
 
@@ -77,6 +89,7 @@ CC0_AUDIO_SPECS: List[CacheAssetSpec] = [
         rel_path="audio/bgm/room_tone_cc0.wav",
         filename="room_tone_cc0.wav",
         license="CC0-1.0",
+        starter_placeholder=False,
     ),
     CacheAssetSpec(
         asset_id="cc0_ambient_pad_bgm",
@@ -84,6 +97,7 @@ CC0_AUDIO_SPECS: List[CacheAssetSpec] = [
         rel_path="audio/bgm/ambient_pad_cc0.wav",
         filename="ambient_pad_cc0.wav",
         license="CC0-1.0",
+        starter_placeholder=True,
     ),
     CacheAssetSpec(
         asset_id="cc0_soft_tick_sfx",
@@ -91,6 +105,7 @@ CC0_AUDIO_SPECS: List[CacheAssetSpec] = [
         rel_path="audio/sfx/soft_tick_cc0.wav",
         filename="soft_tick_cc0.wav",
         license="CC0-1.0",
+        starter_placeholder=True,
     ),
 ]
 
@@ -103,7 +118,6 @@ def _generate_pink_noise_samples(n_frames: int, *, seed: int = 20260101, target_
     running_sum = sum(rows)
     raw: List[float] = []
     for i in range(n_frames):
-        # Update row corresponding to lowest set bit of (i + 1)
         idx = ((i + 1) & -(i + 1)).bit_length() - 1
         if idx < n_rows:
             running_sum -= rows[idx]
@@ -137,7 +151,6 @@ def _generate_cc0_wav_bytes(asset_id: str) -> bytes:
         wf.setsampwidth(2)
         wf.setframerate(sr)
         if asset_id == "cc0_room_tone_minus55dbfs":
-            # 2s true -55 dBFS pink-noise room tone (stereo decorrelated)
             n_frames = sr * 2
             left = _generate_pink_noise_samples(n_frames, seed=20260101, target_rms=0.00178)
             right = _generate_pink_noise_samples(n_frames, seed=20260102, target_rms=0.00178)
@@ -146,9 +159,9 @@ def _generate_cc0_wav_bytes(asset_id: str) -> bytes:
                 frames.extend(struct.pack("<hh", l_s, r_s))
             wf.writeframes(bytes(frames))
         elif asset_id == "cc0_ambient_pad_bgm":
-            # 4s gentle Cmaj9 ambient pad (~ -18 dBFS) with smooth fade-in/out for BGM ducking tests
+            # Starter placeholder: 4s gentle Cmaj9 ambient pad (~ -18 dBFS) for M0/M1 ducking tests
             n_frames = sr * 4
-            chord_freqs = (130.81, 196.00, 246.94, 293.66, 329.63)  # C3 G3 B3 D4 E4
+            chord_freqs = (130.81, 196.00, 246.94, 293.66, 329.63)
             fade = int(sr * 0.35)
             frames = bytearray()
             for i in range(n_frames):
@@ -166,7 +179,7 @@ def _generate_cc0_wav_bytes(asset_id: str) -> bytes:
                 frames.extend(struct.pack("<hh", val_l, val_r))
             wf.writeframes(bytes(frames))
         else:
-            # 0.12s crisp soft tick SFX
+            # Starter placeholder: 0.12s crisp soft tick SFX
             n_frames = int(sr * 0.12)
             frames = bytearray()
             for i in range(n_frames):
@@ -198,11 +211,17 @@ def _load_font_bytes(
 ) -> bytes:
     if font_source_dir is not None:
         src = font_source_dir / spec.filename
+        if not src.exists() and spec.filename == "OFL.txt":
+            alt = font_source_dir / "LICENSE"
+            if alt.exists():
+                src = alt
         if not src.exists():
             raise FileNotFoundError(f"Missing font file in --font-source-dir: {src}")
         return src.read_bytes()
     if font_base_url:
         return _fetch_http_bytes(f"{font_base_url.rstrip('/')}/{spec.filename}")
+    if spec.default_url:
+        return _fetch_http_bytes(spec.default_url)
     raise RuntimeError(
         f"Cannot provision {spec.rel_path}: provide --font-source-dir <local_dir> or "
         "--font-base-url / KNOWFLOW_FONT_BASE_URL (Noto Sans CJK SC Regular + Bold + OFL.txt)."
@@ -220,13 +239,27 @@ def run_setup(
     font_source_dir: Optional[Path | str] = None,
     font_base_url: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Run `knowflow setup` and return a structured summary dict with `ok` and `errors`."""
+    """Run `knowflow setup` and return structured status separating `command_ok` vs `cache_ready`."""
     root = Path(cache_dir).expanduser() if cache_dir is not None else DEFAULT_CACHE_DIR
     resolved_font_dir = Path(font_source_dir).expanduser() if font_source_dir else None
     resolved_font_url = font_base_url or os.environ.get("KNOWFLOW_FONT_BASE_URL")
+    skipped_steps = [
+        name
+        for name, skipped in (
+            ("render", skip_render),
+            ("fonts", skip_fonts),
+            ("audio", skip_audio),
+        )
+        if skipped
+    ]
+    partial_check = bool(skipped_steps)
 
     plan: Dict[str, Any] = {
         "ok": True,
+        "command_ok": True,
+        "cache_ready": False,
+        "partial_check": partial_check,
+        "skipped_steps": skipped_steps,
         "cache_dir": str(root),
         "render_stack": ADR_001_RENDER_STACK,
         "render_stack_status": ADR_001_STATUS,
@@ -241,12 +274,22 @@ def run_setup(
                 f"[DRY-RUN] Install Playwright Chromium runtime (`python -m playwright install chromium`) per ADR-001 ({ADR_001_RENDER_STACK})"
             )
         if not skip_fonts:
-            src_desc = str(resolved_font_dir) if resolved_font_dir else (resolved_font_url or "<configure --font-source-dir or KNOWFLOW_FONT_BASE_URL>")
             for spec in FONT_SPECS:
-                plan["actions"].append(f"[DRY-RUN] Provision {spec.rel_path} ({spec.license}) <- {src_desc}")
+                src_desc = (
+                    str(resolved_font_dir / spec.filename)
+                    if resolved_font_dir
+                    else (
+                        f"{resolved_font_url.rstrip('/')}/{spec.filename}"
+                        if resolved_font_url
+                        else (spec.default_url or "<unset>")
+                    )
+                )
+                sha_note = f"sha256={spec.expected_sha256[:12]}..." if spec.expected_sha256 else "sha256=unpinned"
+                plan["actions"].append(f"[DRY-RUN] Provision {spec.rel_path} ({spec.license}, {sha_note}) <- {src_desc}")
         if not skip_audio:
             for spec in CC0_AUDIO_SPECS:
-                plan["actions"].append(f"[DRY-RUN] Provision {spec.rel_path} ({spec.license})")
+                tag = ", starter_placeholder" if spec.starter_placeholder else ""
+                plan["actions"].append(f"[DRY-RUN] Provision {spec.rel_path} ({spec.license}{tag})")
         return plan
 
     root.mkdir(parents=True, exist_ok=True)
@@ -303,7 +346,7 @@ def run_setup(
                 )
             except Exception as exc:
                 plan["errors"].append(f"FONT_ERROR ({spec.rel_path}): {exc}")
-                plan["ok"] = False
+                plan["command_ok"] = False
         if font_records:
             manifest["fonts"] = font_records
 
@@ -325,6 +368,7 @@ def run_setup(
                     "rel_path": spec.rel_path,
                     "license": spec.license,
                     "sha256": digest,
+                    "starter_placeholder": spec.starter_placeholder,
                 }
             )
         manifest["audio"] = audio_records
@@ -345,7 +389,7 @@ def run_setup(
                 "(or pass `--skip-render`)."
             )
             plan["errors"].append(err_msg)
-            plan["ok"] = False
+            plan["command_ok"] = False
         else:
             plan["actions"].append("INSTALLED Playwright Chromium runtime.")
 
@@ -355,7 +399,10 @@ def run_setup(
         "audio_ok": integrity.audio_ok,
         "missing_items": integrity.missing_items,
         "checksum_mismatches": integrity.checksum_mismatches,
+        "partial_check": partial_check,
     }
+    plan["cache_ready"] = bool(integrity.fonts_ok and integrity.audio_ok)
+    plan["ok"] = bool(plan["command_ok"])
     return plan
 
 
@@ -384,4 +431,4 @@ def _cmd_setup(args: argparse.Namespace) -> int:
         font_base_url=args.font_base_url,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result.get("ok", False) else 1
+    return 0 if result.get("command_ok", False) else 1

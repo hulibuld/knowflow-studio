@@ -15,6 +15,8 @@ import traceback
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Set
 
+_MIN_REGISTERED_SECRET_LEN = 6
+
 _URL_USERINFO_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s'\",;}{@]+@)")
 _DIGEST_AUTH_RE = re.compile(
     r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*['\"]?digest\s+)([^\r\n}]+)"
@@ -23,10 +25,20 @@ _AUTH_HEADER_RE = re.compile(
     r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*['\"]?(?:(?:bearer|basic|token)\s+)?)([^\s'\",;}{]+)"
 )
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([^\s'\",;}{]+)")
-_API_KEY_HEADER_RE = re.compile(
-    r"(?i)((?:(?<![A-Za-z0-9_-])['\"]?(?:x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|fish[_-]?api[_-]?key|openai[_-]?api[_-]?key)['\"]?|(?:^|(?<=[\s?&;,]))['\"]?(?:token|key|secret|password)['\"]?)\s*[:=]\s*['\"]?)([^\s'\",;}{&#]+)"
+# Explicit credential keys always redact any value
+_EXPLICIT_CRED_KV_RE = re.compile(
+    r"(?i)((?:(?<![A-Za-z0-9_-])['\"]?(?:x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|fish[_-]?api[_-]?key|openai[_-]?api[_-]?key)['\"]?|(?:^|(?<=[\s?&;,]))['\"]?(?:secret|password)['\"]?)\s*[:=]\s*['\"]?)([^\s'\",;}{&#]+)"
 )
-_SK_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9-])(sk-(?:proj-|live-|test-)?[A-Za-z0-9-]{12,}|sk(?:%2D|-)(?:proj|live|test)?(?:%2D|-)?[A-Za-z0-9_%-]{12,})")
+# URL query parameters ?token=... / &key=... always redact
+_URL_QUERY_TOKEN_RE = re.compile(r"(?i)((?<=[?&])(?:token|key)=)([^\s'\",;}{&#]+)")
+# Bare `key=` / `token=` in logs only redact credential-like ASCII strings >= 12 chars
+# (prevents mangling normal log fields like `key=ch01_b01` or `token=的`)
+_BARE_LONG_TOKEN_KV_RE = re.compile(
+    r"(?i)((?:^|(?<=[\s;,]))['\"]?(?:token|key)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9_./+-]{12,})"
+)
+_SK_TOKEN_RE = re.compile(
+    r"(?:sk-(?:proj|live|test)-[A-Za-z0-9_-]{12,}|(?<![A-Za-z0-9-])sk-[A-Za-z0-9_-]{12,}|sk(?:%2D|-)(?:proj|live|test)(?:%2D|-)[A-Za-z0-9_%-]{12,}|(?<![A-Za-z0-9-])sk(?:%2D|-)[A-Za-z0-9_%-]{12,})"
+)
 _VOICE_ID_KV_RE = re.compile(
     r"(?i)((?:['\"]?voice_id['\"]?|['\"]?reference_id['\"]?)\s*[:=]\s*['\"]?)([^\s'\",;}{&#]+)"
 )
@@ -89,7 +101,9 @@ class Scrubber:
 
     def register_secret(self, secret: str) -> None:
         s = secret.strip()
-        if s and s not in self._secrets:
+        if len(s) < _MIN_REGISTERED_SECRET_LEN:
+            return
+        if s not in self._secrets:
             self._secrets.append(s)
             self._secrets.sort(key=len, reverse=True)
 
@@ -135,7 +149,9 @@ class Scrubber:
         out = _DIGEST_AUTH_RE.sub(r"\1[REDACTED_TOKEN]", out)
         out = _AUTH_HEADER_RE.sub(r"\1[REDACTED_TOKEN]", out)
         out = _BEARER_RE.sub(r"\1[REDACTED_TOKEN]", out)
-        out = _API_KEY_HEADER_RE.sub(r"\1[REDACTED_KEY]", out)
+        out = _EXPLICIT_CRED_KV_RE.sub(r"\1[REDACTED_KEY]", out)
+        out = _URL_QUERY_TOKEN_RE.sub(r"\1[REDACTED_KEY]", out)
+        out = _BARE_LONG_TOKEN_KV_RE.sub(r"\1[REDACTED_KEY]", out)
         out = _SK_TOKEN_RE.sub("[REDACTED_KEY]", out)
         out = _VOICE_ID_KV_RE.sub(r"\1[REDACTED_VOICE_ID]", out)
         return out
