@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+import re
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MIN_VISUAL_CHANGE_S = 3.5
 _SHA256_PATTERN = r"^[a-f0-9]{64}$"
@@ -72,14 +73,19 @@ class AssetManifestEntry(BaseModel):
     @field_validator("asset_id")
     @classmethod
     def _validate_asset_id(cls, value: str) -> str:
-        if ".." in value or value.endswith("."):
+        if any(ord(ch) < 32 for ch in value) or ".." in value or value.endswith("."):
             raise ValueError(f"Invalid asset_id {value!r}")
         return value
 
     @field_validator("path")
     @classmethod
     def _validate_safe_path(cls, value: str) -> str:
-        parts = value.replace("\\", "/").split("/")
+        if any(ord(ch) < 32 for ch in value):
+            raise ValueError(f"Asset path must not contain control or null bytes: {value!r}")
+        norm = value.replace("\\", "/")
+        if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
+            raise ValueError(f"Asset path must be relative, not absolute: {value!r}")
+        parts = norm.split("/")
         if ".." in parts:
             raise ValueError(f"Asset path must not contain '..': {value!r}")
         return value
@@ -94,6 +100,15 @@ class AssetManifest(BaseModel):
     job_id: str = Field(..., min_length=1)
     voice_consent: Optional[VoiceConsentRecord] = None
     assets: List[AssetManifestEntry] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_unique_asset_ids(self) -> "AssetManifest":
+        seen: set[str] = set()
+        for a in self.assets:
+            if a.asset_id in seen:
+                raise ValueError(f"Duplicate asset_id in asset_manifest.json: {a.asset_id!r}")
+            seen.add(a.asset_id)
+        return self
 
     def unknown_license_assets(self) -> List[AssetManifestEntry]:
         return [a for a in self.assets if a.license == AssetLicenseType.UNKNOWN]

@@ -182,7 +182,7 @@ class DataChartPayload(BaseModel):
     @model_validator(mode="after")
     def _check_grounding_requirement(self) -> "DataChartPayload":
         for idx, q in enumerate(self.source_quotes):
-            _check_single_line_text(q, f"data_chart.source_quotes[{idx}]")
+            _check_multiline_text(q, f"data_chart.source_quotes[{idx}]")
         if not self.is_illustrative and not self.source_quotes:
             raise ValueError(
                 "data_chart must provide non-empty source_quotes unless is_illustrative=True"
