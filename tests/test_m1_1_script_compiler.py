@@ -429,5 +429,107 @@ class TestM11ScriptCompiler(unittest.TestCase):
         self.assertIn("{{pron:重耳|chong2 er3}}", final_md)
         self.assertEqual(res_tag.artifact["chapters"][0]["beats"][0]["pron_overrides"][0]["target"], "重耳")
 
+    def test_external_review_round2_5_fixes(self) -> None:
+        # 1. Heading-line-started multi-line HTML comment: must not leak into raw_text or corrupt file on patch
+        md_hdr_comment = (
+            "## Chapter [ch01] 测试\n"
+            "### Beat [b01] <!-- header comment\n"
+            "line 2 comment -->\n"
+            "短句。\n"
+        )
+        chs = parse_script_markdown(md_hdr_comment)
+        self.assertEqual(chs[0].beats[0].raw_text, "短句。")
+        self.assertTrue(chs[0].beats[0].heading_opens_comment)
+
+        patched = patch_beat_in_markdown(
+            md_hdr_comment,
+            chapter_id="ch01",
+            beat_id="b01",
+            new_body_text="这是一句修复后的完整旁白，长度足以满足三点五秒门禁。",
+        )
+        self.assertIn("<!-- header comment", patched)
+        self.assertIn("line 2 comment -->", patched)
+        reparsed = parse_script_markdown(patched)
+        self.assertEqual(
+            reparsed[0].beats[0].raw_text,
+            "这是一句修复后的完整旁白，长度足以满足三点五秒门禁。",
+        )
+
+        # Also check allow_fast inside heading-started multi-line comment + inline text after -->
+        md_hdr_fast = (
+            "## Chapter [ch01] 测试\n"
+            "### Beat [b01] <!-- allow_fast: true\n"
+            "line 2 --> 紧跟短句。\n"
+        )
+        chs_fast = parse_script_markdown(md_hdr_fast)
+        self.assertTrue(chs_fast[0].beats[0].allow_fast)
+        self.assertEqual(chs_fast[0].beats[0].raw_text, "紧跟短句。")
+
+        # 2. Multi-line Beat join inserts single space across ASCII alnum boundaries only
+        md_multiline = (
+            "## Chapter [ch01] 测试\n"
+            "### Beat [b01]\n"
+            "今天我们来聊一聊大语言模型 GPT\n"
+            "model 在 2026\n"
+            "year 的推理能力提升，\n"
+            "以及它的架构特点。\n"
+        )
+        chs_ml = parse_script_markdown(md_multiline)
+        self.assertEqual(
+            chs_ml[0].beats[0].raw_text,
+            "今天我们来聊一聊大语言模型 GPT model 在 2026 year 的推理能力提升，以及它的架构特点。",
+        )
+
+        # 3. --speed scales est_dur_ms and 3.5s gate consistently with audio_hash
+        md_18 = (
+            "## Chapter [ch01] 语速测试\n"
+            "### Beat [b01]\n"
+            "今天我们来聊聊太阳系八大行星的秘密吧。\n"
+        )
+        res_1x, _ = compile_script_markdown(md_18, job_id="speed_1x", speed=1.0)
+        b_1x = res_1x.artifact["chapters"][0]["beats"][0]
+        self.assertEqual(b_1x["est_dur_ms"], 3750)
+        with self.assertRaises(ScriptCompileError) as ctx_2x:
+            compile_script_markdown(md_18, job_id="speed_2x", speed=2.0)
+        self.assertIn("BEAT_TOO_SHORT", str(ctx_2x.exception))
+        self.assertIn("1875ms", str(ctx_2x.exception))
+        res_2x_fast, _ = compile_script_markdown(
+            md_18, job_id="speed_2x_fast", speed=2.0, allow_fast_beat=True
+        )
+        self.assertEqual(res_2x_fast.artifact["chapters"][0]["beats"][0]["est_dur_ms"], 1875)
+        self.assertNotEqual(
+            res_1x.artifact["chapters"][0]["audio_hash"],
+            res_2x_fast.artifact["chapters"][0]["audio_hash"],
+        )
+
+        # 4. visual_rhythm.yaml target_beat_min_s < 3.5 triggers RHYTHM_CLAMPED_TO_FLOOR without brain-split
+        with tempfile.TemporaryDirectory() as td:
+            prof = Path(td) / "fast_prof"
+            prof.mkdir()
+            (prof / "visual_rhythm.yaml").write_text("target_beat_min_s: 2.0\n", encoding="utf-8")
+            res_clamp, _ = compile_script_markdown(
+                md_18, job_id="clamp_alias", style_profile_dir=prof
+            )
+            self.assertEqual(res_clamp.style_config.effective_visual_change_s, 3.5)
+            self.assertTrue(res_clamp.style_config.rhythm_clamped_to_floor)
+            self.assertTrue(any("RHYTHM_CLAMPED_TO_FLOOR" in w for w in res_clamp.warnings))
+
+        # 5. CLI exposes --auto-repair, --max-repair-retries, --no-backup
+        from backend.cli.main import build_parser
+
+        ns = build_parser().parse_args(
+            [
+                "compile-script",
+                "02_script.md",
+                "--auto-repair",
+                "--max-repair-retries",
+                "3",
+                "--no-backup",
+            ]
+        )
+        self.assertTrue(ns.auto_repair)
+        self.assertEqual(ns.max_repair_retries, 3)
+        self.assertTrue(ns.no_backup)
+
 if __name__ == "__main__":
     unittest.main()

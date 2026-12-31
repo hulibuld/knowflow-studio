@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -86,6 +87,7 @@ class ResolvedStyleConfig:
     hook_style: Optional[str] = None
     max_beat_chars: int = DEFAULT_MAX_BEAT_CHARS
     warnings: Tuple[str, ...] = ()
+    has_explicit_visual_change_s: bool = False
 
 
 @dataclass
@@ -98,6 +100,7 @@ class ParsedBeat:
     raw_body_lines: List[str]
     raw_text: str
     allow_fast: bool = False
+    heading_opens_comment: bool = False
 
 
 @dataclass
@@ -174,14 +177,34 @@ def load_style_profile(profile_dir: Optional[Path | str]) -> Dict[str, Any]:
     return merged
 
 
+def _normalize_style_override_aliases(raw: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
+    """Map legacy/editorial alias `target_beat_min_s` -> `estimated_visual_change_s`."""
+    if not raw:
+        return {}, False
+    out = dict(raw)
+    explicit = False
+    if "target_beat_min_s" in out and out["target_beat_min_s"] is not None:
+        alias_val = out.pop("target_beat_min_s")
+        if isinstance(alias_val, bool):
+            raise ValueError(f"target_beat_min_s must be numeric, not bool: {alias_val!r}")
+        if out.get("estimated_visual_change_s") is None:
+            out["estimated_visual_change_s"] = alias_val
+        explicit = True
+    if "estimated_visual_change_s" in out and out["estimated_visual_change_s"] is not None:
+        explicit = True
+    return out, explicit
+
+
 def resolve_script_style_config(
     *,
     profile_dir: Optional[Path | str] = None,
     cli_overrides: Optional[Dict[str, Any]] = None,
 ) -> ResolvedStyleConfig:
     """Resolve style config with strict precedence: CLI > `--style-profile` > default."""
-    profile_overrides = load_style_profile(profile_dir) if profile_dir is not None else {}
-    cli_map = cli_overrides or {}
+    raw_profile = load_style_profile(profile_dir) if profile_dir is not None else {}
+    profile_overrides, prof_explicit = _normalize_style_override_aliases(raw_profile)
+    cli_map, cli_explicit = _normalize_style_override_aliases(cli_overrides or {})
+    has_explicit_visual_s = prof_explicit or cli_explicit
 
     try:
         from backend.schemas.common import merge_style_config
@@ -199,6 +222,7 @@ def resolve_script_style_config(
             hook_style=cfg.hook_style,
             max_beat_chars=cfg.max_beat_chars,
             warnings=tuple(warns),
+            has_explicit_visual_change_s=has_explicit_visual_s,
         )
     except ImportError:
         base: Dict[str, Any] = {
@@ -262,19 +286,42 @@ def resolve_script_style_config(
             hook_style=str(base["hook_style"]) if base["hook_style"] is not None else None,
             max_beat_chars=max_chars,
             warnings=tuple(warns_list),
+            has_explicit_visual_change_s=has_explicit_visual_s,
         )
 
 
-def _extract_beat_text_and_flags(heading_extra: str, body_lines: List[str]) -> Tuple[str, bool]:
+def _join_beat_lines(cleaned_lines: List[str]) -> str:
+    """Join multi-line Beat text seamlessly for CJK, inserting a space across ASCII alnum boundaries."""
+    if not cleaned_lines:
+        return ""
+    parts: List[str] = [cleaned_lines[0]]
+    for nxt in cleaned_lines[1:]:
+        prev = parts[-1]
+        if prev and nxt and prev[-1].isascii() and prev[-1].isalnum() and nxt[0].isascii() and nxt[0].isalnum():
+            parts.append(" ")
+        parts.append(nxt)
+    return "".join(parts)
+
+
+def _extract_beat_text_and_flags(
+    heading_extra: str,
+    body_lines: List[str],
+    *,
+    heading_opens_comment: bool = False,
+) -> Tuple[str, bool]:
     """Strip HTML comments from beat body lines while detecting `allow_fast: true` directives."""
     allow_fast = bool(_ALLOW_FAST_DIRECTIVE_RE.search(heading_extra or ""))
     raw_block = "\n".join(body_lines)
+    if heading_opens_comment:
+        open_idx = (heading_extra or "").rfind("<!--")
+        prefix = heading_extra[open_idx:] if open_idx != -1 else "<!--"
+        raw_block = f"{prefix}\n{raw_block}"
     for m in _HTML_COMMENT_INLINE_RE.finditer(raw_block):
         if _ALLOW_FAST_DIRECTIVE_RE.search(m.group(0)):
             allow_fast = True
     stripped_block = _HTML_COMMENT_INLINE_RE.sub("", raw_block)
     cleaned_lines = [ln.strip() for ln in stripped_block.splitlines() if ln.strip()]
-    return "".join(cleaned_lines), allow_fast
+    return _join_beat_lines(cleaned_lines), allow_fast
 
 
 def _strip_comments_for_line_scan(line: str, in_comment: bool) -> Tuple[str, bool]:
@@ -309,16 +356,20 @@ def parse_script_markdown(md_text: str) -> List[ParsedChapter]:
     current_ch: Optional[ParsedChapter] = None
     seen_beats: set[str] = set()
 
-    open_beat_meta: Optional[Tuple[str, str, int, int, str]] = None  # (ch_id, b_id, line_no, start_idx, extra)
+    open_beat_meta: Optional[Tuple[str, str, int, int, str, bool]] = None  # (ch_id, b_id, line_no, start_idx, extra, opens_comment)
     in_html_comment = False
 
     def _close_open_beat(end_idx: int) -> None:
         nonlocal open_beat_meta
         if open_beat_meta is None:
             return
-        ch_id, b_id, h_line, start_idx, extra = open_beat_meta
+        ch_id, b_id, h_line, start_idx, extra, opens_comment = open_beat_meta
         body_lines = lines[start_idx:end_idx]
-        text, allow_fast = _extract_beat_text_and_flags(extra, body_lines)
+        text, allow_fast = _extract_beat_text_and_flags(
+            extra,
+            body_lines,
+            heading_opens_comment=opens_comment,
+        )
         if not text:
             raise ScriptCompileError(
                 f"Empty beat body at ({ch_id}, {b_id}) starting at line {h_line}.",
@@ -338,6 +389,7 @@ def parse_script_markdown(md_text: str) -> List[ParsedChapter]:
                 raw_body_lines=body_lines,
                 raw_text=text,
                 allow_fast=allow_fast,
+                heading_opens_comment=opens_comment,
             )
         )
         open_beat_meta = None
@@ -392,7 +444,7 @@ def parse_script_markdown(md_text: str) -> List[ParsedChapter]:
                     line_no=line_no,
                 )
             seen_beats.add(b_id)
-            open_beat_meta = (current_ch.chapter_id, b_id, line_no, idx + 1, extra)
+            open_beat_meta = (current_ch.chapter_id, b_id, line_no, idx + 1, extra, in_html_comment)
             continue
 
         if _CHAPTER_PREFIX_RE.match(stripped) and not m_ch:
@@ -487,7 +539,14 @@ def patch_beat_in_markdown(
 
     raw_active_block = "\n".join(body_slice[:idx_end])
     preserved_comments: List[str] = []
-    for cm in _HTML_COMMENT_INLINE_RE.findall(raw_active_block):
+    scan_block = raw_active_block
+    if target.heading_opens_comment:
+        close_idx = scan_block.find("-->")
+        if close_idx != -1:
+            closing_continuation = scan_block[: close_idx + 3]
+            preserved_comments.extend(closing_continuation.splitlines())
+            scan_block = scan_block[close_idx + 3 :]
+    for cm in _HTML_COMMENT_INLINE_RE.findall(scan_block):
         preserved_comments.extend(cm.splitlines())
 
     new_body_lines = preserved_comments + cleaned_new.splitlines() + trailing_blanks
@@ -500,17 +559,28 @@ def patch_beat_in_markdown(
     return result
 
 
-def estimate_beat_duration_ms(spoken_text: str, *, chars_per_sec: float = DEFAULT_CHARS_PER_SEC) -> int:
-    """Estimate beat duration in ms from TN-expanded `spoken` text at calibrated speaking rate."""
+def estimate_beat_duration_ms(
+    spoken_text: str,
+    *,
+    chars_per_sec: float = DEFAULT_CHARS_PER_SEC,
+    speed: float = 1.0,
+) -> int:
+    """Estimate beat duration in ms from TN-expanded `spoken` text at calibrated speaking rate * speed."""
     if isinstance(chars_per_sec, bool) or not isinstance(chars_per_sec, (int, float)):
         raise ValueError(f"chars_per_sec must be numeric, got {chars_per_sec!r}")
     cps = float(chars_per_sec)
     if not math.isfinite(cps) or cps <= 0:
         raise ValueError(f"chars_per_sec must be finite and > 0, got {chars_per_sec!r}")
+    if isinstance(speed, bool) or not isinstance(speed, (int, float)):
+        raise ValueError(f"speed must be numeric, got {speed!r}")
+    speed_f = float(speed)
+    if not math.isfinite(speed_f) or speed_f <= 0.0 or speed_f > 4.0:
+        raise ValueError(f"speed must be finite and in (0.0, 4.0], got {speed!r}")
+    effective_cps = cps * speed_f
     units = count_spoken_chars(spoken_text)
     if units == 0:
         return 0
-    return max(1, round((units / cps) * 1000))
+    return max(1, round((units / effective_cps) * 1000))
 
 
 def compute_chapter_audio_hash(
@@ -688,31 +758,16 @@ def compile_script_markdown(
     lexicon = load_polyphone_lexicon(lexicon_path)
 
     # Default hard gate is strictly MIN_VISUAL_CHANGE_S (3.5s / 3500ms, ~17 chars @ 4.8 chars/s).
-    # Only raise above 3.5s when explicitly overridden via CLI or --style-profile.
-    explicit_min_s: Optional[float] = None
-    if style_profile_dir is not None:
-        raw_prof = load_style_profile(style_profile_dir)
-        for key in ("target_beat_min_s", "estimated_visual_change_s"):
-            if key in raw_prof and raw_prof[key] is not None:
-                val = raw_prof[key]
-                if isinstance(val, bool):
-                    raise ValueError(f"{key} must be numeric, not bool: {val!r}")
-                explicit_min_s = float(val)
-                break
-    if cli_style_overrides:
-        for key in ("target_beat_min_s", "estimated_visual_change_s"):
-            if key in cli_style_overrides and cli_style_overrides[key] is not None:
-                val = cli_style_overrides[key]
-                if isinstance(val, bool):
-                    raise ValueError(f"{key} must be numeric, not bool: {val!r}")
-                explicit_min_s = float(val)
-                break
-    if explicit_min_s is not None and (not math.isfinite(explicit_min_s) or explicit_min_s <= 0.0):
-        raise ValueError(f"Explicit beat min duration must be finite and > 0, got {explicit_min_s!r}")
-
-    gate_min_s = max(MIN_VISUAL_CHANGE_S, explicit_min_s) if explicit_min_s is not None else MIN_VISUAL_CHANGE_S
+    # Only raise above 3.5s when explicitly overridden via CLI or --style-profile (resolved once in style_cfg).
+    gate_min_s = (
+        style_cfg.effective_visual_change_s
+        if style_cfg.has_explicit_visual_change_s
+        else MIN_VISUAL_CHANGE_S
+    )
+    speed_f = float(speed)
+    effective_cps = style_cfg.target_chars_per_sec * speed_f
     min_beat_dur_ms = round(gate_min_s * 1000)
-    min_chars = math.ceil(gate_min_s * style_cfg.target_chars_per_sec)
+    min_chars = math.ceil(gate_min_s * effective_cps)
 
     current_md = md_text
     repaired_beats: List[str] = []
@@ -744,6 +799,7 @@ def compile_script_markdown(
                     est_dur_ms = estimate_beat_duration_ms(
                         compiled.spoken,
                         chars_per_sec=style_cfg.target_chars_per_sec,
+                        speed=speed_f,
                     )
                     if est_dur_ms <= 0:
                         raise ScriptCompileError(
@@ -757,7 +813,7 @@ def compile_script_markdown(
                         raise ScriptCompileError(
                             f"BEAT_TOO_SHORT ({ch.chapter_id}, {beat.beat_id}): "
                             f"est_dur_ms={est_dur_ms}ms < min={min_beat_dur_ms}ms "
-                            f"(at {style_cfg.target_chars_per_sec} chars/s, need >= {min_chars} spoken chars). "
+                            f"(at {effective_cps:.4g} chars/s [base={style_cfg.target_chars_per_sec}, speed={speed_f}x], need >= {min_chars} spoken chars). "
                             "Expand beat, pass --allow-fast-beat, add `<!-- allow_fast: true -->`, "
                             "or enable --auto-repair.",
                             chapter_id=ch.chapter_id,
@@ -1012,6 +1068,14 @@ def add_compile_script_subparser(subparsers: Any) -> None:
     p.add_argument("--voice-id", type=str, default="default", help="Voice ID included in chapter audio_hash")
     p.add_argument("--speed", type=float, default=1.0, help="Speech speed factor included in chapter audio_hash")
     p.add_argument("--allow-fast-beat", action="store_true", help="Allow beats shorter than 3.5s")
+    p.add_argument("--auto-repair", action="store_true", help="Auto-repair short/failing beats via LLM with atomic write-back")
+    p.add_argument(
+        "--max-repair-retries",
+        type=int,
+        default=MAX_AUTO_REPAIR_RETRIES,
+        help=f"Max LLM auto-repair retries per beat (default: {MAX_AUTO_REPAIR_RETRIES})",
+    )
+    p.add_argument("--no-backup", action="store_true", help="Skip creating .bak backup when --auto-repair modifies 02_script.md")
     p.add_argument("--json", action="store_true", help="Print compiled artifact summary as JSON")
     p.set_defaults(func=_cmd_compile_script)
 
@@ -1023,6 +1087,11 @@ def _cmd_compile_script(args: argparse.Namespace) -> int:
     if args.min_visual_change_s is not None:
         cli_overrides["estimated_visual_change_s"] = args.min_visual_change_s
     try:
+        llm_client = (
+            OpenAICompatClient(model=(os.environ.get("OPENAI_MODEL") or "gpt-4o-mini"))
+            if args.auto_repair
+            else None
+        )
         res = compile_script_file(
             args.script_md,
             output_path=args.output,
@@ -1033,6 +1102,10 @@ def _cmd_compile_script(args: argparse.Namespace) -> int:
             allow_fast_beat=args.allow_fast_beat,
             voice_id=args.voice_id,
             speed=args.speed,
+            auto_repair=args.auto_repair,
+            llm_client=llm_client,
+            max_repair_retries=args.max_repair_retries,
+            save_backup=not args.no_backup,
         )
     except (ScriptCompileError, FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}")
@@ -1055,6 +1128,7 @@ def _cmd_compile_script(args: argparse.Namespace) -> int:
                         for c in res.artifact["chapters"]
                     ],
                     "review_polyphones": res.artifact["review_polyphones"],
+                    "repaired_beats": res.repaired_beats,
                     "warnings": res.warnings,
                 },
                 ensure_ascii=False,
