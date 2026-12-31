@@ -1,0 +1,53 @@
+"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Optional, Sequence
+
+from backend import __version__
+from backend.cli.setup import add_setup_subparser
+from backend.core.hardware import format_doctor_report, report_to_dict, run_hardware_probe
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    report = run_hardware_probe(
+        cache_dir=args.cache_dir,
+        run_smoke_encode=not args.no_smoke,
+    )
+    if args.json:
+        print(json.dumps(report_to_dict(report), ensure_ascii=False, indent=2))
+    else:
+        print(format_doctor_report(report))
+    return 0 if report.overall_ready else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="knowflow",
+        description="KnowFlow Studio — Local-First AI popular-science explainer video workflow",
+    )
+    parser.add_argument("--version", action="version", version=f"knowflow-studio {__version__}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    add_setup_subparser(subparsers)
+
+    p_doc = subparsers.add_parser("doctor", help="Run HardwareProbe v2 & FFmpeg/cache diagnostics")
+    p_doc.add_argument("--cache-dir", type=str, default=None, help="Override cache dir")
+    p_doc.add_argument("--no-smoke", action="store_true", help="Skip 1s FFmpeg smoke encode")
+    p_doc.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_doc.set_defaults(func=_cmd_doctor)
+
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

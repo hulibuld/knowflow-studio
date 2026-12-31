@@ -1,0 +1,69 @@
+# KnowFlow Studio — Curated Domain Polyphone Lexicon (v1.0)
+# Each entry MUST satisfy:
+#   len(target) == len(syllables) == len(homophone_fallback)
+# Syllables use numbered Mandarin pinyin (tones 1-4, neutral tone = 5).
+# homophone_fallback uses common unambiguous Mandarin characters for Fish Audio fallback mode.
+# Optional exclude_contexts prevents false substring triggers (e.g. '不可汗流浃背' matching '可汗').
+
+entries:
+  - target: "大宛"
+    syllables: ["da4", "yuan1"]
+    homophone_fallback: "大渊"
+    note: "西域古国，非 da4 wan3"
+  - target: "龟兹"
+    syllables: ["qiu1", "ci2"]
+    homophone_fallback: "秋慈"
+    note: "西域古国，非 gui1 zi1"
+  - target: "吐蕃"
+    syllables: ["tu3", "bo1"]
+    homophone_fallback: "土波"
+    note: "唐代藏族政权，非 tu4 fan1"
+  - target: "重耳"
+    syllables: ["chong2", "er3"]
+    homophone_fallback: "崇耳"
+    note: "晋文公名，非 zhong4 er3"
+  - target: "单于"
+    syllables: ["chan2", "yu2"]
+    homophone_fallback: "蝉于"
+    note: "匈奴首领称号，非 dan1 yu2"
+  - target: "月氏"
+    syllables: ["rou4", "zhi1"]
+    homophone_fallback: "肉支"
+    note: "西域古族，非 yue4 shi4"
+  - target: "会稽"
+    syllables: ["kuai4", "ji1"]
+    homophone_fallback: "快机"
+    note: "古地名，非 hui4 ji1"
+  - target: "阿房宫"
+    syllables: ["e1", "pang2", "gong1"]
+    homophone_fallback: "婀庞宫"
+    note: "秦代宫殿，非 a1 fang2 gong1"
+  - target: "冒顿"
+    syllables: ["mo4", "du2"]
+    homophone_fallback: "墨独"
+    note: "匈奴单于，非 mao4 dun4"
+  - target: "可汗"
+    syllables: ["ke4", "han2"]
+    homophone_fallback: "克寒"
+    exclude_contexts: ["汗流", "出汗", "冷汗", "血汗", "不可汗"]
+    note: "古代北方民族君主称号"
+  - target: "身毒"
+    syllables: ["yuan1", "du2"]
+    homophone_fallback: "渊独"
+    note: "汉代对印度的称呼"
+  - target: "番禺"
+    syllables: ["pan1", "yu2"]
+    homophone_fallback: "潘于"
+    note: "地名，非 fan1 yu2"
+  - target: "六安"
+    syllables: ["lu4", "an1"]
+    homophone_fallback: "路安"
+    note: "安徽地名，非 liu4 an1"
+  - target: "说客"
+    syllables: ["shui4", "ke4"]
+    homophone_fallback: "税客"
+    note: "游说之士，非 shuo1 ke4"
+  - target: "句践"
+    syllables: ["gou1", "jian4"]
+    homophone_fallback: "勾践"
+    note: "越王名"
