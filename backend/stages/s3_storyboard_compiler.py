@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import math
 import os
 import re
@@ -98,11 +99,13 @@ class StoryboardCompileError(ValueError):
         chapter_id: Optional[str] = None,
         beat_id: Optional[str] = None,
         field: Optional[str] = None,
+        repairable: bool = True,
     ) -> None:
         super().__init__(message)
         self.chapter_id = chapter_id
         self.beat_id = beat_id
         self.field = field
+        self.repairable = repairable
 
 
 @dataclass
@@ -233,6 +236,10 @@ def _extract_source_numbers(quotes: Sequence[str]) -> List[Tuple[float, bool]]:
         norm = unicodedata.normalize("NFKC", q)
         for m in _SOURCE_NUM_RE.finditer(norm):
             raw_num = m.group(1).replace(",", "")
+            if raw_num.startswith("-") and m.start() > 0:
+                prefix = norm[: m.start()].rstrip()
+                if prefix and (prefix[-1].isdigit() or prefix[-1] in "%万亿千百元年日月"):
+                    raw_num = raw_num[1:]
             unit = m.group(2) or ""
             try:
                 base_val = float(raw_num)
@@ -280,9 +287,16 @@ def _number_matches_source(
             denom = abs(src_val)
             if denom > 0.0 and (abs(cand - src_val) / denom) <= NUMERIC_REL_TOL + 1e-12:
                 return True
-            # 1-decimal-place rounding tolerance: e.g., source 12.34 -> chart 12.3 (requires non-trivial scale)
-            if denom >= 0.5 and abs(cand - round(src_val, 1)) <= 1e-9:
-                return True
+            # 1-decimal-place rounding tolerance: support both banker's round() and ROUND_HALF_UP (e.g., 1.25 -> 1.3)
+            if denom >= 0.5:
+                if abs(cand - round(src_val, 1)) <= 1e-9:
+                    return True
+                try:
+                    half_up_1dp = float(Decimal(str(src_val)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+                except (InvalidOperation, ValueError):
+                    half_up_1dp = None
+                if half_up_1dp is not None and abs(cand - half_up_1dp) <= 1e-9:
+                    return True
     return False
 
 
@@ -448,11 +462,17 @@ def _validate_single_beat_payload(
     try:
         validated = BeatStoryboardSchema.model_validate(candidate)
     except Exception as exc:
+        is_payload_only = False
+        if hasattr(exc, "errors") and callable(exc.errors):
+            errs = exc.errors()
+            if errs and all(len(e.get("loc", ())) > 0 and e["loc"][0] == "payload" for e in errs):
+                is_payload_only = True
         raise StoryboardCompileError(
             f"SCHEMA_VALIDATION_FAILED ({chapter_id}, {beat_id}): {exc}",
             chapter_id=chapter_id,
             beat_id=beat_id,
-            field="payload",
+            field="payload" if is_payload_only else "beat",
+            repairable=is_payload_only,
         ) from exc
 
     beat_dict = validated.model_dump(mode="json")
@@ -774,6 +794,14 @@ def _resolve_and_validate_asset_manifest(
                         f"ASSET_FILE_MISSING: asset_id={asset_id!r} path={entry.path!r} not found under {assets_root}",
                         field="asset_id",
                     )
+                if entry.sha256 is not None:
+                    actual_sha = sha256_file(resolved_ok)
+                    if actual_sha.lower() != entry.sha256.lower():
+                        raise StoryboardCompileError(
+                            f"ASSET_HASH_MISMATCH: asset_id={asset_id!r} path={entry.path!r} "
+                            f"expected sha256={entry.sha256}, got {actual_sha}.",
+                            field="asset_id",
+                        )
             continue
 
         # Not in manifest yet: check local assets_dir for auto-registration as `unknown` license
@@ -997,8 +1025,22 @@ def compile_storyboard_yaml(
             field="beat_binding",
         )
 
+    def _resolve_theme_id(raw_val: Any, *, field_name: str, fallback: str, ch_id_ctx: Optional[str] = None) -> str:
+        if raw_val is None:
+            return fallback
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str) or not raw_val.strip() or any(ord(c) < 32 for c in raw_val):
+            raise StoryboardCompileError(
+                f"INVALID_THEME_ID: {field_name} must be a non-empty single-line string, got {raw_val!r}.",
+                chapter_id=ch_id_ctx,
+                field="theme_id",
+                repairable=False,
+            )
+        return raw_val.strip()
+
     # Pass 2: Validate every Beat (with transactional in-memory ruamel.yaml Auto-Repair on failure)
-    default_theme = theme_id or str(doc.get("theme_id") or "editorial_light")
+    cli_theme = _resolve_theme_id(theme_id, field_name="cli.theme_id", fallback="") if theme_id is not None else None
+    doc_theme = _resolve_theme_id(doc.get("theme_id"), field_name="storyboard.theme_id", fallback="editorial_light")
+    default_theme = cli_theme if cli_theme is not None else doc_theme
     warnings: List[str] = list(style_cfg.warnings)
     repaired_beats: List[str] = []
     compiled_chapters: List[Dict[str, Any]] = []
@@ -1008,7 +1050,13 @@ def compile_storyboard_yaml(
 
     for raw_ch in raw_chapters:
         ch_id = str(raw_ch["chapter_id"]).strip()
-        ch_theme = theme_id or str(raw_ch.get("theme_id") or default_theme)
+        raw_ch_theme = _resolve_theme_id(
+            raw_ch.get("theme_id"),
+            field_name=f"chapters[{ch_id}].theme_id",
+            fallback=default_theme,
+            ch_id_ctx=ch_id,
+        )
+        ch_theme = cli_theme if cli_theme is not None else raw_ch_theme
         ch_compiled_beats: List[Dict[str, Any]] = []
 
         for raw_b in raw_ch["beats"]:
@@ -1039,6 +1087,7 @@ def compile_storyboard_yaml(
                     can_repair = (
                         auto_repair
                         and llm_client is not None
+                        and exc.repairable
                         and attempts < max_repair_retries
                     )
                     if not can_repair:
@@ -1202,7 +1251,7 @@ def compile_storyboard_file(
             raise FileNotFoundError(f"Source document not found: {sd}")
         source_text = sd.read_text(encoding="utf-8")
 
-    resolved_assets_dir = Path(assets_dir) if assets_dir is not None else (src.parent / "assets" if (src.parent / "assets").is_dir() else None)
+    resolved_assets_dir = Path(assets_dir) if assets_dir is not None else (src.parent / "assets")
     am_path = Path(asset_manifest_path) if asset_manifest_path is not None else src.with_name("asset_manifest.json")
     am_data: Optional[Dict[str, Any]] = None
     if am_path.exists():

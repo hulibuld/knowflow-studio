@@ -272,6 +272,11 @@ class ChapterStoryboardSchema(BaseModel):
     theme_id: str = "editorial_light"
     beats: List[BeatStoryboardSchema] = Field(..., min_length=1)
 
+    @field_validator("theme_id")
+    @classmethod
+    def _val_theme_id(cls, v: str) -> str:
+        return _check_single_line_text(v, "chapter.theme_id")
+
     @model_validator(mode="after")
     def _check_unique_beats(self) -> "ChapterStoryboardSchema":
         seen: set[str] = set()

@@ -336,6 +336,8 @@ class TestM12StoryboardCompiler(unittest.TestCase):
             sb_path.write_text(broken_yaml, encoding="utf-8")
             sc_path.write_text(json.dumps(sc, ensure_ascii=False), encoding="utf-8")
             src_path.write_text(SAMPLE_SOURCE_DOC, encoding="utf-8")
+            (td_p / "assets").mkdir(exist_ok=True)
+            (td_p / "assets" / "silk_road_map.png").write_bytes(b"fake-png")
             am_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
 
             res = compile_storyboard_file(
@@ -795,6 +797,147 @@ class TestM12StoryboardCompiler(unittest.TestCase):
         with self.assertRaises(StoryboardCompileError) as ctx_ord:
             compile_storyboard_yaml(sb_rev, script_compiled=sc_ord, job_id="j_ord")
         self.assertIn("BEAT_ORDER_MISMATCH", str(ctx_ord.exception))
+
+
+
+    def test_external_review_round2_5_bugs(self) -> None:
+        """Regression tests for Round-2 external review 5 bugs."""
+        from backend.core.storage import sha256_bytes
+        from backend.stages.s3_storyboard_compiler import _extract_source_numbers, _number_matches_source
+
+        # 1. Range hyphen after % / Chinese magnitude unit must extract positive values
+        nums = _extract_source_numbers(["该时期价格区间在100-200万元，同比增长3.5%-5.2%，规模100万-200万、10亿-20亿"])
+        self.assertTrue(_number_matches_source(5.2, nums))
+        self.assertTrue(_number_matches_source(200.0, nums))
+        self.assertTrue(_number_matches_source(2000000.0, nums))
+        self.assertTrue(_number_matches_source(20e8, nums))
+        # Genuine negative still stays negative
+        neg_nums = _extract_source_numbers(["同比下降-5.2%，温度-15℃"])
+        self.assertTrue(_number_matches_source(-5.2, neg_nums))
+        self.assertFalse(_number_matches_source(5.2, neg_nums))
+        self.assertTrue(_number_matches_source(-15.0, neg_nums))
+
+        # 2. Ghost asset without assets/ dir AND tampered sha256 must both fail in --prod
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sc_path = root / "02_script_compiled.json"
+            sb_path = root / "03_storyboard.yaml"
+            am_path = root / "asset_manifest.json"
+            sc_one = {
+                "job_id": "j_asset_sec",
+                "chapters": [
+                    {
+                        "chapter_id": "ch01",
+                        "beats": [{"chapter_id": "ch01", "beat_id": "b01", "display": "配图展示。", "spoken": "配图展示。"}],
+                    }
+                ],
+            }
+            sc_path.write_text(json.dumps(sc_one, ensure_ascii=False), encoding="utf-8")
+            sb_path.write_text(
+                "chapters:\n"
+                "  - chapter_id: ch01\n"
+                "    beats:\n"
+                "      - beat_id: b01\n"
+                "        payload:\n"
+                "          primitive: media_stage\n"
+                "          asset_id: ghost_img\n"
+                "          caption: 幽灵图\n",
+                encoding="utf-8",
+            )
+            # 2a. No assets/ directory at all -> must fail with ASSET_FILE_MISSING
+            am_path.write_text(
+                json.dumps(
+                    {
+                        "job_id": "j_asset_sec",
+                        "assets": [{"asset_id": "ghost_img", "kind": "image", "path": "assets/does_not_exist.png", "license": "cc0"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(StoryboardCompileError) as ctx_ghost:
+                compile_storyboard_file(sb_path, script_compiled_path=sc_path, prod=True)
+            self.assertIn("ASSET_FILE_MISSING", str(ctx_ghost.exception))
+
+            # 2b. Existing file tampered after sha256 recorded -> must fail with ASSET_HASH_MISMATCH
+            assets_d = root / "assets"
+            assets_d.mkdir()
+            real_f = assets_d / "real.png"
+            real_f.write_bytes(b"original-bytes")
+            orig_sha = sha256_bytes(b"original-bytes")
+            real_f.write_bytes(b"tampered-bytes")
+            am_path.write_text(
+                json.dumps(
+                    {
+                        "job_id": "j_asset_sec",
+                        "assets": [
+                            {
+                                "asset_id": "ghost_img",
+                                "kind": "image",
+                                "path": "assets/real.png",
+                                "license": "cc0",
+                                "sha256": orig_sha,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(StoryboardCompileError) as ctx_sha:
+                compile_storyboard_file(sb_path, script_compiled_path=sc_path, prod=True)
+            self.assertIn("ASSET_HASH_MISMATCH", str(ctx_sha.exception))
+
+        # 3. 1-dp ROUND_HALF_UP tolerance: 1.25亿 -> 1.3 must pass
+        nums_hu = _extract_source_numbers(["当年产值为1.25亿元"])
+        self.assertTrue(_number_matches_source(1.3, nums_hu))
+        self.assertTrue(_number_matches_source(1.2, nums_hu))
+
+        # 4. theme_id rejects bool (true) and whitespace-only strings
+        sc_simple = {
+            "job_id": "j_theme",
+            "chapters": [
+                {
+                    "chapter_id": "ch01",
+                    "beats": [{"chapter_id": "ch01", "beat_id": "b01", "display": "介绍主题配置。", "spoken": "介绍主题配置。"}],
+                }
+            ],
+        }
+        for bad_yaml in (
+            "theme_id: '   '\nchapters:\n  - chapter_id: ch01\n    beats:\n      - beat_id: b01\n        payload:\n          primitive: editorial_card\n          title: 标题\n          bullets: [条目]\n",
+            "chapters:\n  - chapter_id: ch01\n    theme_id: true\n    beats:\n      - beat_id: b01\n        payload:\n          primitive: editorial_card\n          title: 标题\n          bullets: [条目]\n",
+        ):
+            with self.assertRaises(StoryboardCompileError) as ctx_th:
+                compile_storyboard_yaml(bad_yaml, script_compiled=sc_simple, job_id="j_theme")
+            self.assertIn("INVALID_THEME_ID", str(ctx_th.exception))
+
+        # 5. Beat-level outer metadata error (primitive_min_dur_ms: 99999) fails fast with 0 LLM calls
+        llm_calls = []
+
+        class _SpyLLM:
+            def chat_completion(self, *args, **kwargs):
+                llm_calls.append((args, kwargs))
+                raise AssertionError("LLM should NOT be called for Beat-level metadata error")
+
+        bad_meta_yaml = (
+            "chapters:\n"
+            "  - chapter_id: ch01\n"
+            "    beats:\n"
+            "      - beat_id: b01\n"
+            "        primitive_min_dur_ms: 99999\n"
+            "        payload:\n"
+            "          primitive: editorial_card\n"
+            "          title: 标题\n"
+            "          bullets: [条目]\n"
+        )
+        with self.assertRaises(StoryboardCompileError) as ctx_meta:
+            compile_storyboard_yaml(
+                bad_meta_yaml,
+                script_compiled=sc_simple,
+                job_id="j_theme",
+                auto_repair=True,
+                llm_client=_SpyLLM(),  # type: ignore[arg-type]
+            )
+        self.assertIn("primitive_min_dur_ms", str(ctx_meta.exception))
+        self.assertEqual(len(llm_calls), 0)
 
 
 if __name__ == "__main__":
