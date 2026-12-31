@@ -265,7 +265,8 @@ class TestM11ScriptCompiler(unittest.TestCase):
         # 2. TN spaced ranges, mismatched temp units, X-100%, invalid dates, millennium, CJK Ext B
         self.assertEqual(compile_beat_text("10℃ - 20℉", chapter_id="ch01", beat_id="b01").spoken, "十摄氏度到二十华氏度")
         self.assertEqual(compile_beat_text("10% - 20%", chapter_id="ch01", beat_id="b01").spoken, "百分之十到百分之二十")
-        self.assertEqual(compile_beat_text("X-100%", chapter_id="ch01", beat_id="b01").spoken, "X-百分之一百")
+        self.assertEqual(compile_beat_text("X-100%", chapter_id="ch01", beat_id="b01").spoken, "X负百分之一百")
+        self.assertEqual(compile_beat_text("GDP-5%，YoY-1.5%，X-100", chapter_id="ch01", beat_id="b01").spoken, "GDP负百分之五，YoY负百分之一点五，X-100")
         self.assertEqual(compile_beat_text("2025/02/30", chapter_id="ch01", beat_id="b01").spoken, "2025/02/30")
         self.assertEqual(compile_beat_text("公元前1000年", chapter_id="ch01", beat_id="b01").spoken, "公元前一千年")
         self.assertEqual(compile_beat_text("公元前100年-公元50年，跨度达150年", chapter_id="ch01", beat_id="b01").spoken, "公元前一百年到公元五十年，跨度达一百五十年")
@@ -361,6 +362,72 @@ class TestM11ScriptCompiler(unittest.TestCase):
             compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="   ")
         with self.assertRaises(ValueError):
             compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="j_ret", max_repair_retries=True)
+
+    def test_review_fixes_default_3500ms_gate_stray_beat_and_tag_preservation(self) -> None:
+        # 1. Default hard gate is 3.5s (17 chars @ 4.8 chars/s), NOT 4.5s (22 chars)!
+        # 18 Han chars -> round(18/4.8 * 1000) = 3750ms >= 3500ms -> MUST PASS by default
+        md_18 = "## Chapter [ch01] 门禁测试\n### Beat [b01]\n一二三四五六七八九十一二三四五六七八。\n"
+        res_18, _ = compile_script_markdown(md_18, job_id="j_3500")
+        self.assertEqual(res_18.artifact["chapters"][0]["beats"][0]["est_dur_ms"], 3750)
+
+        # Explicit --min-visual-change-s 4.5 raises the gate to 4500ms and rejects 3750ms
+        with self.assertRaises(ScriptCompileError):
+            compile_script_markdown(
+                md_18,
+                job_id="j_4500",
+                cli_style_overrides={"estimated_visual_change_s": 4.5},
+            )
+
+        # 2. Mistyped `## Beat [b01]` or stray narration inside Chapter raises ScriptCompileError (never silently dropped)
+        mistyped_md = (
+            "## Chapter [ch01] 误写井号\n"
+            "## Beat [b01]\n"
+            "这条台词绝对不能被静默吞掉。\n"
+            "### Beat [b02]\n"
+            "一二三四五六七八九十一二三四五六七八。\n"
+        )
+        with self.assertRaises(ScriptCompileError) as ctx_typo:
+            parse_script_markdown(mistyped_md)
+        self.assertEqual(ctx_typo.exception.chapter_id, "ch01")
+        self.assertEqual(ctx_typo.exception.line_no, 2)
+
+        # 3. Auto-Repair rejects LLM output that drops original {{pron:...}} / {{say:...}} tags and retries
+        tagged_short = (
+            "## Chapter [ch01] 标签保护\n"
+            "### Beat [b01]\n"
+            "{{pron:重耳|chong2 er3}}流亡多年。\n"
+        )
+        replies = [
+            # Retry 1 drops {{pron:重耳|chong2 er3}} -> MUST be rejected!
+            "春秋时期的晋文公流亡多年，最终回到晋国成就了一番霸业。",
+            # Retry 2 preserves {{pron:重耳|chong2 er3}} -> PASS!
+            "春秋时期的{{pron:重耳|chong2 er3}}流亡十九年，最终回到晋国成就一番霸业。",
+        ]
+        state = {"i": 0}
+
+        def tag_transport(req, t):
+            content = replies[state["i"]]
+            state["i"] += 1
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 10, "completion_tokens": 20}},
+                ensure_ascii=False,
+            ).encode("utf-8")
+
+        llm = OpenAICompatClient(
+            api_key="",
+            base_url="http" + "://127.0.0.1:11434/v1",
+            transport=tag_transport,
+        )
+        res_tag, final_md = compile_script_markdown(
+            tagged_short,
+            job_id="j_tag",
+            auto_repair=True,
+            llm_client=llm,
+            max_repair_retries=2,
+        )
+        self.assertEqual(state["i"], 2)
+        self.assertIn("{{pron:重耳|chong2 er3}}", final_md)
+        self.assertEqual(res_tag.artifact["chapters"][0]["beats"][0]["pron_overrides"][0]["target"], "重耳")
 
 if __name__ == "__main__":
     unittest.main()

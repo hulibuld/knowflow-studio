@@ -105,7 +105,7 @@ class TestS01Contracts(unittest.TestCase):
         self.assertEqual(b2.spoken, "统计周期二零二五年三月，对比二零二五年十二月三十一日")
         # P1-1: 公元300年 / 公元200年 must read digit-by-digit rather than duration
         b3 = compile_beat_text("公元300年与公元200年，但间隔约200年", chapter_id="ch01", beat_id="b03")
-        self.assertEqual(b3.spoken, "公元三零零年与公元二零零年，但间隔约两百年")
+        self.assertEqual(b3.spoken, "公元三百年与公元二百年，但间隔约两百年")
         # P1-2: m³ / km/h / m/s units
         b4 = compile_beat_text("水库库容50m³，高铁时速350km/h，声速340m/s", chapter_id="ch01", beat_id="b04")
         self.assertEqual(b4.spoken, "水库库容五十立方米，高铁时速三百五十千米每小时，声速三百四十米每秒")

@@ -54,6 +54,7 @@ _FORBIDDEN_PROVIDER_TAG_RE = re.compile(
     r"<\|phoneme_(?:start|end)\|>|<\s*/?\s*(?:phoneme|speak)\b",
     re.IGNORECASE,
 )
+_INLINE_OVERRIDE_TAG_RE = re.compile(r"(?<!\{)\{\{(?:say|pron):[^|{}]+\|[^|{}]+(?:\|[^|{}]+)?\}\}(?!\})")
 
 
 class ScriptCompileError(ValueError):
@@ -405,6 +406,13 @@ def parse_script_markdown(md_text: str) -> List[ParsedChapter]:
                 chapter_id=current_ch.chapter_id if current_ch else None,
                 line_no=line_no,
             )
+        if current_ch is not None and open_beat_meta is None:
+            raise ScriptCompileError(
+                f"Stray content or malformed Beat heading inside Chapter {current_ch.chapter_id} "
+                f"at line {line_no}: {stripped!r}; expected `### Beat [b01]` before narration text.",
+                chapter_id=current_ch.chapter_id,
+                line_no=line_no,
+            )
 
     if in_html_comment:
         raise ScriptCompileError("Unclosed HTML comment (`<!--`) detected in 02_script.md.")
@@ -678,8 +686,33 @@ def compile_script_markdown(
         cli_overrides=cli_style_overrides,
     )
     lexicon = load_polyphone_lexicon(lexicon_path)
-    min_beat_dur_ms = round(style_cfg.effective_visual_change_s * 1000)
-    min_chars = math.ceil(style_cfg.effective_visual_change_s * style_cfg.target_chars_per_sec)
+
+    # Default hard gate is strictly MIN_VISUAL_CHANGE_S (3.5s / 3500ms, ~17 chars @ 4.8 chars/s).
+    # Only raise above 3.5s when explicitly overridden via CLI or --style-profile.
+    explicit_min_s: Optional[float] = None
+    if style_profile_dir is not None:
+        raw_prof = load_style_profile(style_profile_dir)
+        for key in ("target_beat_min_s", "estimated_visual_change_s"):
+            if key in raw_prof and raw_prof[key] is not None:
+                val = raw_prof[key]
+                if isinstance(val, bool):
+                    raise ValueError(f"{key} must be numeric, not bool: {val!r}")
+                explicit_min_s = float(val)
+                break
+    if cli_style_overrides:
+        for key in ("target_beat_min_s", "estimated_visual_change_s"):
+            if key in cli_style_overrides and cli_style_overrides[key] is not None:
+                val = cli_style_overrides[key]
+                if isinstance(val, bool):
+                    raise ValueError(f"{key} must be numeric, not bool: {val!r}")
+                explicit_min_s = float(val)
+                break
+    if explicit_min_s is not None and (not math.isfinite(explicit_min_s) or explicit_min_s <= 0.0):
+        raise ValueError(f"Explicit beat min duration must be finite and > 0, got {explicit_min_s!r}")
+
+    gate_min_s = max(MIN_VISUAL_CHANGE_S, explicit_min_s) if explicit_min_s is not None else MIN_VISUAL_CHANGE_S
+    min_beat_dur_ms = round(gate_min_s * 1000)
+    min_chars = math.ceil(gate_min_s * style_cfg.target_chars_per_sec)
 
     current_md = md_text
     repaired_beats: List[str] = []
@@ -697,6 +730,7 @@ def compile_script_markdown(
         for beat in ch.beats:
             effective_allow_fast = bool(allow_fast_beat or beat.allow_fast)
             beat_text = beat.raw_text
+            required_inline_tags = _INLINE_OVERRIDE_TAG_RE.findall(beat.raw_text)
             attempts = 0
             while True:
                 try:
@@ -768,6 +802,17 @@ def compile_script_markdown(
                             max_chars=style_cfg.max_beat_chars,
                         )
                         try:
+                            # Enforce preservation of all original {{say:...}} / {{pron:...}} tags
+                            if required_inline_tags:
+                                repaired_tags = _INLINE_OVERRIDE_TAG_RE.findall(new_body)
+                                missing_tags = [
+                                    t for t in required_inline_tags
+                                    if repaired_tags.count(t) < required_inline_tags.count(t)
+                                ]
+                                if missing_tags:
+                                    raise ValueError(
+                                        f"Auto-repair dropped required inline tag(s): {missing_tags}"
+                                    )
                             # Patch in-memory only; transactional write-back happens only after full pass.
                             current_md = patch_beat_in_markdown(
                                 current_md,
