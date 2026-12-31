@@ -507,55 +507,156 @@ def enforce_and_persist_voice_consent(
     if ref_audio_path is not None:
         resolved_ref = Path(ref_audio_path).resolve()
         resolved_proj = project_dir.resolve()
-        if resolved_ref.is_file():
-            ref_size = resolved_ref.stat().st_size
-            if ref_size <= 0:
-                raise VoiceStageError(
-                    "TTS_REF_AUDIO_EMPTY",
-                    f"Reference audio file is empty: {resolved_ref.name}",
-                )
-            if ref_size > MAX_REF_AUDIO_BYTES:
-                raise VoiceStageError(
-                    "TTS_REF_AUDIO_TOO_LARGE",
-                    f"Reference audio exceeds {MAX_REF_AUDIO_BYTES} bytes cap: {resolved_ref.name}",
-                )
-            ref_sha = sha256_file(resolved_ref)
-            try:
-                rel_ref = resolved_ref.relative_to(resolved_proj).as_posix()
-            except ValueError:
-                suffix = resolved_ref.suffix.lower()
-                if not re.match(r"^\.[a-z0-9]{1,8}$", suffix):
-                    suffix = ".wav"
-                copied_rel = f"assets/voice_ref_{ref_sha[:12]}{suffix}"
-                copied_abs = resolved_proj / copied_rel
-                if not copied_abs.is_file() or sha256_file(copied_abs) != ref_sha:
-                    atomic_write_bytes(copied_abs, resolved_ref.read_bytes())
-                rel_ref = copied_rel
-            ref_asset_id = "voice_ref_audio"
-            new_entry = AssetManifestEntry(
-                asset_id=ref_asset_id,
-                kind="ref_audio",
-                path=rel_ref,
-                license=AssetLicenseType.USER_OWNED,
-                sha256=ref_sha,
-                source_note=f"Voice consent confirmed for speaker={clean_speaker}",
+        if not resolved_ref.is_file():
+            raise VoiceStageError(
+                "TTS_REF_AUDIO_MISSING",
+                f"Reference audio file not found: {Path(ref_audio_path).name}",
             )
-            manifest.assets = [a for a in manifest.assets if a.asset_id != ref_asset_id]
-            manifest.assets.append(new_entry)
+        ref_size = resolved_ref.stat().st_size
+        if ref_size <= 0:
+            raise VoiceStageError(
+                "TTS_REF_AUDIO_EMPTY",
+                f"Reference audio file is empty: {resolved_ref.name}",
+            )
+        if ref_size > MAX_REF_AUDIO_BYTES:
+            raise VoiceStageError(
+                "TTS_REF_AUDIO_TOO_LARGE",
+                f"Reference audio exceeds {MAX_REF_AUDIO_BYTES} bytes cap: {resolved_ref.name}",
+            )
+        ref_sha = sha256_file(resolved_ref)
+        try:
+            rel_ref = resolved_ref.relative_to(resolved_proj).as_posix()
+        except ValueError:
+            suffix = resolved_ref.suffix.lower()
+            if not re.match(r"^\.[a-z0-9]{1,8}$", suffix):
+                suffix = ".wav"
+            copied_rel = f"assets/voice_ref_{ref_sha[:12]}{suffix}"
+            copied_abs = resolved_proj / copied_rel
+            project_dir.mkdir(parents=True, exist_ok=True)
+            if not copied_abs.is_file() or sha256_file(copied_abs) != ref_sha:
+                atomic_write_bytes(copied_abs, resolved_ref.read_bytes())
+            rel_ref = copied_rel
+        ref_asset_id = "voice_ref_audio"
+        new_entry = AssetManifestEntry(
+            asset_id=ref_asset_id,
+            kind="ref_audio",
+            path=rel_ref,
+            license=AssetLicenseType.USER_OWNED,
+            sha256=ref_sha,
+            source_note=f"Voice consent confirmed for speaker={clean_speaker}",
+        )
+        manifest.assets = [a for a in manifest.assets if a.asset_id != ref_asset_id]
+        manifest.assets.append(new_entry)
 
+    project_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_json(manifest_path, manifest.model_dump(mode="json"))
     return record
 
 
-def _load_existing_voice_manifest(manifest_path: Path) -> Dict[str, ChapterVoiceArtifact]:
-    if not manifest_path.is_file():
+VOICE_CHECKPOINT_REL = "audio/.voice_checkpoint.json"
+
+
+def _load_checkpoint_chapters(checkpoint_path: Path, *, project_dir: Path) -> Dict[str, ChapterVoiceArtifact]:
+    """Load per-chapter incremental checkpoints from `audio/.voice_checkpoint.json` (fail-safe)."""
+    if checkpoint_path.is_symlink() or checkpoint_path.parent.is_symlink() or not checkpoint_path.is_file():
+        return {}
+    proj_abs = project_dir.resolve()
+    try:
+        resolved_cp = checkpoint_path.resolve()
+    except OSError:
+        return {}
+    if proj_abs not in resolved_cp.parents:
         return {}
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        parsed = VoiceManifestArtifact.model_validate(raw)
-        return {ch.chapter_id: ch for ch in parsed.chapters}
+        raw = json.loads(resolved_cp.read_text(encoding="utf-8"))
     except Exception:
         return {}
+    if not isinstance(raw, dict):
+        return {}
+    raw_chapters = raw.get("chapters")
+    if not isinstance(raw_chapters, dict):
+        return {}
+    loaded: Dict[str, ChapterVoiceArtifact] = {}
+    for ch_id, entry in raw_chapters.items():
+        if not isinstance(ch_id, str) or not isinstance(entry, dict):
+            continue
+        try:
+            parsed = ChapterVoiceArtifact.model_validate(entry)
+            if parsed.chapter_id == ch_id:
+                loaded[ch_id] = parsed
+        except Exception:
+            continue
+    return loaded
+
+
+def _persist_checkpoint(
+    checkpoint_path: Path,
+    *,
+    project_dir: Path,
+    job_id: str,
+    chapters_by_id: Dict[str, ChapterVoiceArtifact],
+) -> None:
+    """Atomically write per-chapter checkpoint so interrupted multi-chapter runs resume with zero re-billing."""
+    if checkpoint_path.is_symlink() or checkpoint_path.parent.is_symlink():
+        raise VoiceStageError(
+            "VOICE_CHECKPOINT_SYMLINK",
+            f"Refusing to write checkpoint through symlink: {checkpoint_path.name}",
+        )
+    proj_abs = project_dir.resolve()
+    resolved_cp = checkpoint_path.resolve()
+    if proj_abs not in resolved_cp.parents:
+        raise VoiceStageError(
+            "VOICE_CHECKPOINT_SYMLINK",
+            f"Refusing to write checkpoint outside project_dir: {checkpoint_path.name}",
+        )
+    payload = {
+        "schema_version": "1.0",
+        "job_id": job_id,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "chapters": {
+            ch_id: ch.model_dump(mode="json")
+            for ch_id, ch in chapters_by_id.items()
+        },
+    }
+    atomic_write_json(checkpoint_path, payload)
+
+
+def _load_existing_voice_candidates(
+    manifest_path: Path,
+    *,
+    checkpoint_path: Optional[Path] = None,
+    project_dir: Optional[Path] = None,
+) -> Dict[str, List[ChapterVoiceArtifact]]:
+    """Return ordered cache candidates per chapter (manifest entry first, then checkpoint entry)."""
+    candidates: Dict[str, List[ChapterVoiceArtifact]] = {}
+    if manifest_path.is_file() and not manifest_path.is_symlink():
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+            parsed = VoiceManifestArtifact.model_validate(raw)
+            for ch in parsed.chapters:
+                candidates.setdefault(ch.chapter_id, []).append(ch)
+        except Exception:
+            pass
+    if checkpoint_path is not None and project_dir is not None:
+        cp_chapters = _load_checkpoint_chapters(checkpoint_path, project_dir=project_dir)
+        for ch_id, ch in cp_chapters.items():
+            candidates.setdefault(ch_id, []).append(ch)
+    return candidates
+
+
+def _load_existing_voice_manifest(
+    manifest_path: Path,
+    *,
+    checkpoint_path: Optional[Path] = None,
+    project_dir: Optional[Path] = None,
+) -> Dict[str, ChapterVoiceArtifact]:
+    """Back-compat helper returning preferred cached entry per chapter (manifest preferred over checkpoint)."""
+    candidates = _load_existing_voice_candidates(
+        manifest_path,
+        checkpoint_path=checkpoint_path,
+        project_dir=project_dir,
+    )
+    return {ch_id: entries[0] for ch_id, entries in candidates.items() if entries}
 
 
 def _compute_voice_fingerprint(
@@ -593,6 +694,7 @@ def _is_chapter_cache_valid(
     expected_model: str,
     expected_pron_strategy: PronStrategy,
     expected_voice_fingerprint: str,
+    strict_linear: bool = False,
 ) -> bool:
     if cached is None:
         return False
@@ -605,6 +707,8 @@ def _is_chapter_cache_valid(
     if cached.pron_strategy != expected_pron_strategy:
         return False
     if cached.voice_fingerprint != expected_voice_fingerprint:
+        return False
+    if strict_linear and cached.qc.loudnorm_mode != "linear":
         return False
     wav_abs = (project_dir / cached.wav_path).resolve()
     proj_abs = project_dir.resolve()
@@ -639,18 +743,37 @@ def synthesize_voice_stage(
     """Run Stage 4 chapter-level TTS + voice consent audit + -3 dBTP/-18 LUFS pre-equalization."""
     t0 = time.monotonic()
     proj_dir = Path(project_dir)
-    proj_dir.mkdir(parents=True, exist_ok=True)
-    audio_dir = proj_dir / "audio"
-    audio_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Fail-fast dev-only provider check BEFORE touching consent or files
+    # 1. Fail-fast provider & capability checks BEFORE touching consent or creating directories
     if prod and provider.name == "edge_tts":
         raise TtsError(
             "EDGE_TTS_FORBIDDEN_IN_PROD",
             "EdgeTtsAdapter is strictly dev-only and forbidden when --prod is enabled.",
         )
+    if provider.name == "edge_tts" and (ref_audio_path is not None or custom_voice):
+        raise TtsError(
+            "EDGE_TTS_NO_VOICE_CLONING",
+            "EdgeTtsAdapter does not support custom voice or --ref-audio voice cloning.",
+        )
 
-    # 2. Structured voice consent gate
+    effective_strategy: PronStrategy
+    if provider.name == "edge_tts":
+        effective_strategy = "none"
+    else:
+        effective_strategy = pron_strategy or getattr(provider, "default_pron_strategy", "phoneme")
+        if provider.name == "fish_audio":
+            if effective_strategy not in ("phoneme", "homophone"):
+                raise TtsError(
+                    "TTS_INVALID_PRON_STRATEGY",
+                    f"Unsupported pron_strategy for fish_audio: {effective_strategy!r}",
+                )
+            if not (getattr(provider, "api_key", "") or "").strip():
+                raise TtsError(
+                    "TTS_API_KEY_MISSING",
+                    "FISH_API_KEY is required for FishAudioAdapter.",
+                )
+
+    # 2. Structured voice consent gate (persists asset_manifest.json only after all consent & ref_audio checks pass)
     consent_record = enforce_and_persist_voice_consent(
         job_id=script_artifact.job_id,
         project_dir=proj_dir,
@@ -663,14 +786,21 @@ def synthesize_voice_stage(
         consent_proof_sha256=consent_proof_sha256,
     )
 
-    manifest_path = proj_dir / "04_voice_manifest.json"
-    cached_by_chapter = {} if force else _load_existing_voice_manifest(manifest_path)
+    proj_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir = proj_dir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
 
-    effective_strategy: PronStrategy
-    if provider.name == "edge_tts":
-        effective_strategy = "none"
-    else:
-        effective_strategy = pron_strategy or getattr(provider, "default_pron_strategy", "phoneme")
+    manifest_path = proj_dir / "04_voice_manifest.json"
+    checkpoint_path = proj_dir / VOICE_CHECKPOINT_REL
+    cached_candidates_by_chapter = (
+        {}
+        if force
+        else _load_existing_voice_candidates(
+            manifest_path,
+            checkpoint_path=checkpoint_path,
+            project_dir=proj_dir,
+        )
+    )
 
     expected_model = str(getattr(provider, "model", "edge-tts-dev" if provider.name == "edge_tts" else DEFAULT_FISH_MODEL))
     effective_voice_id = (
@@ -690,23 +820,30 @@ def synthesize_voice_stage(
 
     eq_fn = pre_equalize_fn or pre_equalize_chapter_audio
     chapter_results: List[ChapterVoiceArtifact] = []
+    checkpoint_chapters: Dict[str, ChapterVoiceArtifact] = {}
     all_warnings: List[str] = []
     total_cost = 0.0
 
     for ch in script_artifact.chapters:
-        cached = cached_by_chapter.get(ch.chapter_id)
-        if _is_chapter_cache_valid(
-            cached,
-            project_dir=proj_dir,
-            expected_audio_hash=ch.audio_hash,
-            expected_provider=provider.name,
-            expected_model=expected_model,
-            expected_pron_strategy=effective_strategy,
-            expected_voice_fingerprint=expected_voice_fp,
-        ):
-            assert cached is not None
-            reused = cached.model_copy(update={"cache_hit": True, "cost_usd": 0.0})
+        matched_cached: Optional[ChapterVoiceArtifact] = None
+        for cand in cached_candidates_by_chapter.get(ch.chapter_id, ()):
+            if _is_chapter_cache_valid(
+                cand,
+                project_dir=proj_dir,
+                expected_audio_hash=ch.audio_hash,
+                expected_provider=provider.name,
+                expected_model=expected_model,
+                expected_pron_strategy=effective_strategy,
+                expected_voice_fingerprint=expected_voice_fp,
+                strict_linear=strict_linear,
+            ):
+                matched_cached = cand
+                break
+
+        if matched_cached is not None:
+            reused = matched_cached.model_copy(update={"cache_hit": True, "cost_usd": 0.0})
             chapter_results.append(reused)
+            checkpoint_chapters[ch.chapter_id] = reused
             all_warnings.extend(reused.warnings)
             if telemetry is not None:
                 telemetry.record_event(
@@ -754,29 +891,35 @@ def synthesize_voice_stage(
                 },
             )
 
-        chapter_results.append(
-            ChapterVoiceArtifact(
-                chapter_id=ch.chapter_id,
-                audio_hash=ch.audio_hash,
-                provider=tts_res.provider,
+        ch_artifact = ChapterVoiceArtifact(
+            chapter_id=ch.chapter_id,
+            audio_hash=ch.audio_hash,
+            provider=tts_res.provider,
+            model=tts_res.model,
+            pron_strategy=tts_res.pron_strategy_used,
+            voice_fingerprint=_compute_voice_fingerprint(
+                provider_name=tts_res.provider,
                 model=tts_res.model,
-                pron_strategy=tts_res.pron_strategy_used,
-                voice_fingerprint=_compute_voice_fingerprint(
-                    provider_name=tts_res.provider,
-                    model=tts_res.model,
-                    voice_id=tts_res.voice_id,
-                    ref_audio_path=ref_audio_path,
-                    ref_text=ref_text,
-                    rate=provider_rate,
-                ),
-                wav_path=wav_rel,
-                wav_sha256=wav_sha,
-                duration_ms=qc.duration_ms,
-                qc=qc,
-                cache_hit=False,
-                cost_usd=round(tts_res.cost_usd, 6),
-                warnings=ch_warnings,
-            )
+                voice_id=tts_res.voice_id,
+                ref_audio_path=ref_audio_path,
+                ref_text=ref_text,
+                rate=provider_rate,
+            ),
+            wav_path=wav_rel,
+            wav_sha256=wav_sha,
+            duration_ms=qc.duration_ms,
+            qc=qc,
+            cache_hit=False,
+            cost_usd=round(tts_res.cost_usd, 6),
+            warnings=ch_warnings,
+        )
+        chapter_results.append(ch_artifact)
+        checkpoint_chapters[ch.chapter_id] = ch_artifact
+        _persist_checkpoint(
+            checkpoint_path,
+            project_dir=proj_dir,
+            job_id=script_artifact.job_id,
+            chapters_by_id=checkpoint_chapters,
         )
 
     total_dur = sum(c.duration_ms for c in chapter_results)
@@ -792,6 +935,16 @@ def synthesize_voice_stage(
         warnings=all_warnings,
     )
     atomic_write_json(manifest_path, artifact.model_dump(mode="json"))
+    try:
+        if (
+            not checkpoint_path.is_symlink()
+            and not checkpoint_path.parent.is_symlink()
+            and checkpoint_path.is_file()
+            and proj_dir.resolve() in checkpoint_path.resolve().parents
+        ):
+            checkpoint_path.unlink()
+    except OSError:
+        pass
 
     if telemetry is not None:
         elapsed_ms = int(round((time.monotonic() - t0) * 1000))

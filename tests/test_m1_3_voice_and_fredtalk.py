@@ -357,6 +357,199 @@ class TestM13VoiceProvidersAndStage4(unittest.TestCase):
                 pre_equalize_chapter_audio(b"not a valid wav file", Path(td) / "corrupt.wav")
             self.assertEqual(ctx2.exception.code, "FFMPEG_PASS1_FAILED")
 
+    def test_strict_linear_invalidates_dynamic_cached_chapter(self) -> None:
+        script = _compile_sample_script()
+        wav = _make_sine_wav_bytes(duration_s=1.0)
+        calls = {"n": 0}
+
+        def counting_transport(url: str, headers: Dict[str, str], body: bytes, timeout_s: float) -> Tuple[int, bytes]:
+            calls["n"] += 1
+            return 200, wav
+
+        def dynamic_eq(
+            raw_audio_bytes: bytes,
+            output_wav_path: Path,
+            *,
+            strict_linear: bool = False,
+            **_: Any,
+        ) -> AudioQCResult:
+            if strict_linear:
+                raise VoiceStageError("LOUDNORM_DYNAMIC_FALLBACK", "dynamic fallback blocked")
+            output_wav_path.parent.mkdir(parents=True, exist_ok=True)
+            output_wav_path.write_bytes(raw_audio_bytes)
+            return AudioQCResult(
+                duration_ms=1500,
+                sample_rate_hz=48000,
+                channels=1,
+                peak_dbfs=-3.2,
+                input_i_lufs=-20.5,
+                input_tp_dbtp=-4.1,
+                measured_i_lufs=-18.0,
+                measured_tp_dbtp=-3.0,
+                loudnorm_mode="dynamic",
+                warnings=["LOUDNORM_DYNAMIC_FALLBACK_WARN: fallback"],
+            )
+
+        provider = FishAudioAdapter(api_key="fish_test_key_123456", transport_fn=counting_transport)
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            m1 = synthesize_voice_stage(
+                script,
+                project_dir=proj,
+                provider=provider,
+                voice_id="v1",
+                strict_linear=False,
+                pre_equalize_fn=dynamic_eq,
+            )
+            self.assertEqual(calls["n"], 1)
+            self.assertEqual(m1.chapters[0].qc.loudnorm_mode, "dynamic")
+
+            # Re-running with strict_linear=True MUST bypass dynamic cache and hit strict_linear gate
+            with self.assertRaises(VoiceStageError) as ctx:
+                synthesize_voice_stage(
+                    script,
+                    project_dir=proj,
+                    provider=provider,
+                    voice_id="v1",
+                    strict_linear=True,
+                    pre_equalize_fn=dynamic_eq,
+                )
+            self.assertEqual(ctx.exception.code, "LOUDNORM_DYNAMIC_FALLBACK")
+            self.assertEqual(calls["n"], 2)
+
+            # Once equalizer produces linear mode, strict_linear=True succeeds and updates cache
+            m3 = synthesize_voice_stage(
+                script,
+                project_dir=proj,
+                provider=provider,
+                voice_id="v1",
+                strict_linear=True,
+                pre_equalize_fn=_fake_pre_equalize,
+            )
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(m3.chapters[0].qc.loudnorm_mode, "linear")
+
+            # Subsequent strict_linear=True run hits linear cache
+            m4 = synthesize_voice_stage(
+                script,
+                project_dir=proj,
+                provider=provider,
+                voice_id="v1",
+                strict_linear=True,
+                pre_equalize_fn=_fake_pre_equalize,
+            )
+            self.assertEqual(calls["n"], 3)
+            self.assertTrue(m4.chapters[0].cache_hit)
+
+    def test_invalid_preflight_params_do_not_pollute_asset_manifest(self) -> None:
+        script = _compile_sample_script()
+        wav = _make_sine_wav_bytes(duration_s=0.5)
+        fake_proof_sha = "a" * 64
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            # Scenario A: nonexistent --ref-audio with --consent-proof-sha256
+            proj_a = td_path / "proj_a"
+            fish = FishAudioAdapter(
+                api_key="fish_test_key_123456",
+                transport_fn=lambda *a, **kw: (200, wav),
+            )
+            with self.assertRaises(VoiceStageError) as ctx_a:
+                synthesize_voice_stage(
+                    script,
+                    project_dir=proj_a,
+                    provider=fish,
+                    voice_id="v_clone",
+                    ref_audio_path=td_path / "nonexistent_ref.wav",
+                    confirm_voice_consent=True,
+                    voice_speaker="Bob",
+                    consent_proof_sha256=fake_proof_sha,
+                    pre_equalize_fn=_fake_pre_equalize,
+                )
+            self.assertEqual(ctx_a.exception.code, "TTS_REF_AUDIO_MISSING")
+            self.assertFalse((proj_a / "asset_manifest.json").exists())
+
+            # Scenario B: edge_tts + --ref-audio must fail before touching asset_manifest.json or assets/
+            proj_b = td_path / "proj_b"
+            ext_ref = td_path / "external_speaker.wav"
+            ext_ref.write_bytes(wav)
+            edge = EdgeTtsAdapter(synth_fn=lambda text, vid, rate: wav)
+            with self.assertRaises(TtsError) as ctx_b:
+                synthesize_voice_stage(
+                    script,
+                    project_dir=proj_b,
+                    provider=edge,
+                    voice_id="zh-CN-XiaoxiaoNeural",
+                    ref_audio_path=ext_ref,
+                    confirm_voice_consent=True,
+                    voice_speaker="Bob",
+                    consent_proof_sha256=fake_proof_sha,
+                    pre_equalize_fn=_fake_pre_equalize,
+                )
+            self.assertEqual(ctx_b.exception.code, "EDGE_TTS_NO_VOICE_CLONING")
+            self.assertFalse((proj_b / "asset_manifest.json").exists())
+            self.assertFalse((proj_b / "assets").exists())
+
+    def test_per_chapter_checkpoint_resumes_with_zero_rebilling(self) -> None:
+        md = (
+            "# 三章断点续跑测试\n\n"
+            "## Chapter [ch01] 第一章\n### Beat [b01]\n第一章正文内容足够长，用来完整测试增量断点续跑与缓存复用。\n\n"
+            "## Chapter [ch02] 第二章\n### Beat [b01]\n第二章正文内容足够长，用来严格验证中途失败后的零重复扣费。\n\n"
+            "## Chapter [ch03] 第三章\n### Beat [b01]\n第三章正文内容足够长，第一次运行主动模拟服务端的网络中断。\n"
+        )
+        res = compile_script_markdown(md, job_id="job_ckpt_test")[0].artifact
+        script = res if isinstance(res, ScriptCompiledArtifact) else ScriptCompiledArtifact.model_validate(res)
+        wav = _make_sine_wav_bytes(duration_s=0.6)
+
+        calls = {"n": 0, "fail_third": True}
+
+        def flaky_transport(url: str, headers: Dict[str, str], body: bytes, timeout_s: float) -> Tuple[int, bytes]:
+            calls["n"] += 1
+            if calls["fail_third"] and calls["n"] == 3:
+                return 503, b"Service temporarily unavailable"
+            return 200, wav
+
+        provider = FishAudioAdapter(
+            api_key="fish_test_key_123456",
+            transport_fn=flaky_transport,
+            max_retries=0,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            # First run fails on ch03 after ch01 and ch02 succeeded
+            with self.assertRaises(TtsError):
+                synthesize_voice_stage(
+                    script,
+                    project_dir=proj,
+                    provider=provider,
+                    voice_id="v_ckpt",
+                    pre_equalize_fn=_fake_pre_equalize,
+                )
+            self.assertEqual(calls["n"], 3)
+            self.assertFalse((proj / "04_voice_manifest.json").exists())
+            self.assertTrue((proj / "audio/.voice_checkpoint.json").is_file())
+            self.assertTrue((proj / "audio/ch01.wav").is_file())
+            self.assertTrue((proj / "audio/ch02.wav").is_file())
+
+            # Second run recovers: ch01 and ch02 MUST hit checkpoint cache (0 extra TTS calls)
+            calls["fail_third"] = False
+            manifest = synthesize_voice_stage(
+                script,
+                project_dir=proj,
+                provider=provider,
+                voice_id="v_ckpt",
+                pre_equalize_fn=_fake_pre_equalize,
+            )
+            self.assertEqual(calls["n"], 4)  # Only ch03 retried once; ch01 & ch02 were NOT re-billed
+            self.assertTrue(manifest.chapters[0].cache_hit)
+            self.assertEqual(manifest.chapters[0].cost_usd, 0.0)
+            self.assertTrue(manifest.chapters[1].cache_hit)
+            self.assertEqual(manifest.chapters[1].cost_usd, 0.0)
+            self.assertFalse(manifest.chapters[2].cache_hit)
+            self.assertTrue((proj / "04_voice_manifest.json").is_file())
+            self.assertFalse((proj / "audio/.voice_checkpoint.json").exists())
+
 
 class TestFredTalkM0AndM1Backfill(unittest.TestCase):
     def test_visual_registry_search(self) -> None:
