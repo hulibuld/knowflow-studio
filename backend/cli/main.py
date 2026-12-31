@@ -1,4 +1,4 @@
-"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`)."""
+"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`, `knowflow compile-script`)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Optional, Sequence
 from backend import __version__
 from backend.cli.setup import add_setup_subparser
 from backend.core.hardware import format_doctor_report, report_to_dict, run_hardware_probe
+from backend.stages.s2_script_compiler import add_compile_script_subparser
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -33,11 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     add_setup_subparser(subparsers)
+    add_compile_script_subparser(subparsers)
 
     p_doc = subparsers.add_parser("doctor", help="Run HardwareProbe v2 & FFmpeg/cache diagnostics")
     p_doc.add_argument("--cache-dir", type=str, default=None, help="Override cache dir")
     p_doc.add_argument("--no-smoke", action="store_true", help="Skip 1s FFmpeg smoke encode")
-    p_doc.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_doc.add_argument("--json", action="store_true", help="Output JSON report")
     p_doc.set_defaults(func=_cmd_doctor)
 
     return parser
@@ -50,4 +52,4 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

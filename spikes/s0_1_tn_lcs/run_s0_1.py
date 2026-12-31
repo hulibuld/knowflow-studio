@@ -38,7 +38,7 @@ from .tn import CompiledBeatScript, compile_beat_text, format_tn_summary, load_p
 from .tts_format import FishMode, FormattedTTSBeat, format_beat_for_fish
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_LEXICON = REPO_ROOT / "lexicon" / "polyphones.yaml"
+DEFAULT_LEXICON = REPO_ROOT / "backend" / "assets" / "polyphones.yaml"
 DEFAULT_FISH_HOST = "api.fish.audio"
 DEFAULT_FISH_MODEL = "s1"
 DEFAULT_ALIGNER_MODEL = "Qwen/Qwen3-ForcedAligner-0.6B"

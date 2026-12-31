@@ -1,0 +1,366 @@
+"""Milestone 1-1 (`backend/core/tn.py` & `backend/stages/s2_script_compiler.py`) contract tests."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from backend.cli.main import main as cli_main
+from backend.core.tn import compile_beat_text, load_polyphone_lexicon
+from backend.providers.llm.openai_compat import OpenAICompatClient
+from backend.stages.s2_script_compiler import (
+    ScriptCompileError,
+    compile_script_file,
+    compile_script_markdown,
+    generate_script_draft,
+    parse_script_markdown,
+    patch_beat_in_markdown,
+)
+
+SAMPLE_SCRIPT_MD = """# 测试科普脚本
+
+<!-- 全局备注：不可在 Auto-Repair 时丢失 -->
+
+## Chapter [ch01] 丝绸之路与西域古国
+
+### Beat [b01]
+<!-- 创作者手写注释：这里要强调公元前到公元跨度 -->
+公元前221年-公元220年之间，张骞出使大宛与龟兹，带来了重要的历史变化与文化交流。
+
+### Beat [b02]
+2025年，{{say:2025元|两千零二十五元}}的调研预算支持了团队在温度-10℃~-5℃的高原观测。
+
+## Chapter [ch02] 历史人物与发音校验
+
+### Beat [b01]
+春秋时期的{{pron:重耳|chong2 er3}}流亡十九年，最终回到晋国成就霸业，影响了整个时代的格局。
+"""
+
+
+class TestM11ScriptCompiler(unittest.TestCase):
+    def test_tn_bce_to_ad_and_temp_range_and_packaged_lexicon(self) -> None:
+        lex = load_polyphone_lexicon()
+        self.assertIn("大宛", lex)
+        self.assertIn("龟兹", lex)
+
+        b1 = compile_beat_text(
+            "公元前221年-公元220年，温度-10℃~-5℃，张骞出使大宛。",
+            chapter_id="ch01",
+            beat_id="b01",
+            lexicon=lex,
+        )
+        self.assertIn("公元前二二一年到公元二二零年", b1.spoken)
+        self.assertIn("负十摄氏度到负五摄氏度", b1.spoken)
+        self.assertNotIn("-", b1.spoken)
+        self.assertNotIn("~", b1.spoken)
+        self.assertEqual(len(b1.pron_overrides), 1)
+        self.assertEqual(b1.pron_overrides[0].target, "大宛")
+        self.assertEqual(b1.pron_overrides[0].syllables, ("da4", "yuan1"))
+
+    def test_style_profile_precedence_and_floor_clamp(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prof = Path(td) / "prof_fast"
+            prof.mkdir()
+            (prof / "writing_style.yaml").write_text(
+                "target_chars_per_sec: 5.2\nhook_style: 悬念开场\n", encoding="utf-8"
+            )
+            (prof / "visual_rhythm.yaml").write_text(
+                "estimated_visual_change_s: 2.0\n", encoding="utf-8"
+            )
+
+            res, _ = compile_script_markdown(
+                SAMPLE_SCRIPT_MD,
+                job_id="j_prof",
+                style_profile_dir=prof,
+                cli_style_overrides={"target_chars_per_sec": 4.8},
+            )
+            # CLI overrides profile (4.8 beats 5.2)
+            self.assertEqual(res.style_config.target_chars_per_sec, 4.8)
+            # Profile 2.0s is clamped to 3.5s floor
+            self.assertEqual(res.style_config.effective_visual_change_s, 3.5)
+            self.assertTrue(res.style_config.rhythm_clamped_to_floor)
+            self.assertTrue(any("RHYTHM_CLAMPED_TO_FLOOR" in w for w in res.warnings))
+            self.assertEqual(res.style_config.hook_style, "悬念开场")
+
+    def test_parser_strict_syntax_validation(self) -> None:
+        with self.assertRaises(ScriptCompileError):
+            parse_script_markdown("### Beat [b01]\n孤儿台词没有章节标题。")
+        with self.assertRaises(ScriptCompileError):
+            parse_script_markdown("## Chapter [ch01] 空章\n## Chapter [ch02] 正常\n### Beat [b01]\n正常句子。")
+        with self.assertRaises(ScriptCompileError):
+            parse_script_markdown(
+                "## Chapter [ch01]\n### Beat [b01]\n第一句。\n### Beat [b01]\n重复编号。"
+            )
+        with self.assertRaises(ScriptCompileError):
+            parse_script_markdown("## Chapter [bad_id]\n### Beat [b01]\n非法章号。")
+
+    def test_short_beat_gate_allow_fast_and_comment_preserving_auto_repair(self) -> None:
+        short_md = (
+            "## Chapter [ch01] 短句测试\n\n"
+            "### Beat [b01]\n"
+            "<!-- 重要注释：请务必保留这一行 -->\n"
+            "太短了。\n\n"
+            "### Beat [b02]\n"
+            "<!-- allow_fast: true -->\n"
+            "快切镜头。\n"
+        )
+        # 1. Default fails fast on b01 (< 3.5s)
+        with self.assertRaises(ScriptCompileError) as ctx:
+            compile_script_markdown(short_md, job_id="j_short")
+        self.assertEqual(ctx.exception.beat_id, "b01")
+
+        # 2. --allow-fast-beat passes both
+        res_fast, _ = compile_script_markdown(short_md, job_id="j_short", allow_fast_beat=True)
+        self.assertTrue(res_fast.artifact["chapters"][0]["beats"][0]["allow_fast"])
+        self.assertTrue(res_fast.artifact["chapters"][0]["beats"][1]["allow_fast"])
+
+        # 3. Comment-preserving single-Beat Auto-Repair (retry 1 still short -> retry 2 succeeds)
+        calls = {"n": 0}
+
+        def repair_transport(req, timeout_s):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                text = "还是有点短。"
+            else:
+                text = "这是一段经过自动扩写后的完整中文口播解说，用于确保分镜画面至少停留三点五秒以上。"
+            body = {
+                "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 30},
+            }
+            return 200, json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+        llm = OpenAICompatClient(
+            api_key="",
+            base_url="http" + "://127.0.0.1:11434/v1",
+            transport=repair_transport,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "02_script.md"
+            src.write_text(short_md, encoding="utf-8")
+            res = compile_script_file(
+                src,
+                job_id="j_repair",
+                auto_repair=True,
+                llm_client=llm,
+                save_backup=True,
+            )
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual(res.repaired_beats, ["ch01/b01"])
+            self.assertTrue((Path(td) / "02_script.md.bak").exists())
+            self.assertTrue((Path(td) / "02_script_compiled.json").exists())
+
+            updated_md = src.read_text(encoding="utf-8")
+            # User comment & b02 preserved verbatim!
+            self.assertIn("<!-- 重要注释：请务必保留这一行 -->", updated_md)
+            self.assertIn("<!-- allow_fast: true -->", updated_md)
+            self.assertIn("快切镜头。", updated_md)
+            # source_sha256 matches the repaired on-disk 02_script.md
+            import hashlib
+
+            self.assertEqual(
+                res.artifact["source_sha256"],
+                hashlib.sha256(updated_md.encode("utf-8")).hexdigest(),
+            )
+
+        # 4. Fail-closed after max_retries=2 exhausted
+        bad_llm = OpenAICompatClient(
+            api_key="",
+            base_url="http" + "://127.0.0.1:11434/v1",
+            transport=lambda req, t: (
+                200,
+                b'{"choices":[{"message":{"content":"\xe4\xbb\x8d\xe7\x84\xb6\xe5\xa4\xaa\xe7\x9f\xad"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+            ),
+        )
+        with self.assertRaises(ScriptCompileError):
+            compile_script_markdown(
+                short_md,
+                job_id="j_fail",
+                auto_repair=True,
+                llm_client=bad_llm,
+                max_repair_retries=2,
+            )
+
+    def test_audio_hash_decoupled_from_comments_and_cli_compile_script(self) -> None:
+        res1, _ = compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="j1", voice_id="v1", speed=1.0)
+        # Adding a comment changes source_sha256, NOT chapter audio_hash
+        commented_md = SAMPLE_SCRIPT_MD + "\n<!-- 新增排版备注，不影响语音 -->\n"
+        res2, _ = compile_script_markdown(commented_md, job_id="j1", voice_id="v1", speed=1.0)
+        self.assertNotEqual(res1.artifact["source_sha256"], res2.artifact["source_sha256"])
+        self.assertEqual(
+            res1.artifact["chapters"][0]["audio_hash"],
+            res2.artifact["chapters"][0]["audio_hash"],
+        )
+        # Changing voice_id or speed DOES change audio_hash
+        res3, _ = compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="j1", voice_id="v2", speed=1.0)
+        self.assertNotEqual(
+            res1.artifact["chapters"][0]["audio_hash"],
+            res3.artifact["chapters"][0]["audio_hash"],
+        )
+        # TN summary table includes both auto TN and {{say:...}}
+        self.assertIn("公元前221年-公元220年", res1.tn_summary)
+        self.assertIn("2025元", res1.tn_summary)
+        self.assertIn("say_override", res1.tn_summary)
+
+        # CLI compile-script end-to-end
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "02_script.md"
+            src.write_text(SAMPLE_SCRIPT_MD, encoding="utf-8")
+            rc = cli_main(["compile-script", str(src), "--json"])
+            self.assertEqual(rc, 0)
+            out_json = Path(td) / "02_script_compiled.json"
+            self.assertTrue(out_json.exists())
+            parsed = json.loads(out_json.read_text(encoding="utf-8"))
+            self.assertEqual(len(parsed["chapters"]), 2)
+
+    def test_generate_script_draft_and_forbid_provider_tags(self) -> None:
+        mock_md = (
+            "## Chapter [ch01] 生成测试\n\n"
+            "### Beat [b01]\n"
+            "这是一段由模型生成的二十字以上科普开场口播脚本内容。\n"
+        )
+        llm = OpenAICompatClient(
+            api_key="",
+            base_url="http" + "://127.0.0.1:11434/v1",
+            transport=lambda req, t: (
+                200,
+                json.dumps(
+                    {
+                        "choices": [{"message": {"content": mock_md}}],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 40},
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            ),
+        )
+        draft = generate_script_draft("原始素材：黑洞引力透镜效应。", llm_client=llm, topic_title="黑洞")
+        res, _ = compile_script_markdown(draft, job_id="j_gen")
+        self.assertEqual(len(res.artifact["chapters"]), 1)
+
+        bad_tag_md = (
+            "## Chapter [ch01] 非法标签\n"
+            "### Beat [b01]\n"
+            "这里夹带了非法厂商标签<|phoneme_start|>chong2<|phoneme_end|>绝对不能通过编译。\n"
+        )
+        with self.assertRaises(ScriptCompileError):
+            compile_script_markdown(bad_tag_md, job_id="j_bad_tag")
+
+
+    def test_fuzz_regressions_tn_and_compiler_hardening(self) -> None:
+        from backend.core.tn import (
+            _split_yaml_inline_list,
+            _strip_yaml_inline_comment,
+            _unquote_yaml_scalar,
+            count_spoken_chars,
+            detect_review_polyphones,
+            format_tn_summary,
+        )
+
+        # 1. Per-beat detect_review_polyphones (does not suppress across beats)
+        b1 = compile_beat_text("重新开始", chapter_id="ch01", beat_id="b01")
+        b2 = compile_beat_text("重要问题", chapter_id="ch01", beat_id="b02")
+        self.assertEqual(detect_review_polyphones([b1, b2]), ["ch01/b01:重", "ch01/b02:重"])
+
+        # 2. TN spaced ranges, mismatched temp units, X-100%, invalid dates, millennium, CJK Ext B
+        self.assertEqual(compile_beat_text("10℃ - 20℉", chapter_id="ch01", beat_id="b01").spoken, "十摄氏度到二十华氏度")
+        self.assertEqual(compile_beat_text("10% - 20%", chapter_id="ch01", beat_id="b01").spoken, "百分之十到百分之二十")
+        self.assertEqual(compile_beat_text("X-100%", chapter_id="ch01", beat_id="b01").spoken, "X-百分之一百")
+        self.assertEqual(compile_beat_text("2025/02/30", chapter_id="ch01", beat_id="b01").spoken, "2025/02/30")
+        self.assertEqual(compile_beat_text("公元前1000年", chapter_id="ch01", beat_id="b01").spoken, "公元前一千年")
+        self.assertEqual(compile_beat_text("公元前100年-公元50年，跨度达150年", chapter_id="ch01", beat_id="b01").spoken, "公元前一百年到公元五十年，跨度达一百五十年")
+        self.assertEqual(count_spoken_chars("\U00020000\U00020001"), 2)
+        with self.assertRaises(ValueError):
+            compile_beat_text("{{say:a|b\nc}}", chapter_id="ch01", beat_id="b01")
+
+        # 3. YAML fallback helpers handle escaped quotes & reject unclosed/empty slots
+        self.assertEqual(_strip_yaml_inline_comment('"a\\" # keep" # drop'), '"a\\" # keep"')
+        self.assertEqual(_unquote_yaml_scalar('"a\\"b"'), 'a"b')
+        self.assertEqual(_split_yaml_inline_list('["a\\"b", "c"]'), ['a"b', "c"])
+        with self.assertRaises(ValueError):
+            _split_yaml_inline_list("[a, b")
+        with self.assertRaises(ValueError):
+            _split_yaml_inline_list("[a, , b]")
+
+        # 4. BOM + CRLF + multi-line comments + heading-line allow_fast + unclosed comment guard
+        bom_crlf_md = (
+            "\ufeff<!--\r\n## Chapter [ch99] Fake\r\n### Beat [b99]\r\n-->\r\n"
+            "## Chapter [ch01] 标题\r\n"
+            "### Beat [b01] <!-- allow_fast: true -->\r\n"
+            "foo <!-- start\r\nmiddle --> bar\r\n"
+        )
+        chapters = parse_script_markdown(bom_crlf_md)
+        self.assertEqual(len(chapters), 1)
+        self.assertTrue(chapters[0].beats[0].allow_fast)
+        patched = patch_beat_in_markdown(
+            bom_crlf_md,
+            chapter_id="ch01",
+            beat_id="b01",
+            new_body_text="替换后的新口播内容。",
+        )
+        self.assertTrue(patched.startswith("\ufeff"))
+        self.assertIn("\r\n", patched)
+        self.assertIn("<!-- start\r\nmiddle -->", patched)
+
+        with self.assertRaises(ScriptCompileError):
+            parse_script_markdown("## Chapter [ch01] T\n### Beat [b01]\n正文\n<!-- unclosed\n## Chapter [ch02]\n")
+
+        # 5. Transactional disk safety on failed repair + retry-1 injection recovery on retry-2
+        short_md = "## Chapter [ch01] T\n### Beat [b01]\n太短。\n"
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "02_script.md"
+            src.write_text(short_md, encoding="utf-8")
+
+            # Retry 1 injects heading -> Retry 2 recovers cleanly!
+            seq = [
+                "前文\n### Beat [b02]\n注入假节拍",
+                "这是一段经过第二轮安全修复后的完整科普口播文本，满足三点五秒最低时长要求。",
+            ]
+            idx = {"i": 0}
+
+            def seq_transport(req, t):
+                txt = seq[idx["i"]]
+                idx["i"] += 1
+                return 200, json.dumps(
+                    {"choices": [{"message": {"content": txt}}], "usage": {"prompt_tokens": 10, "completion_tokens": 20}},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+
+            llm_recover = OpenAICompatClient(
+                api_key="",
+                base_url="http" + "://127.0.0.1:11434/v1",
+                transport=seq_transport,
+            )
+            res_ok = compile_script_file(src, job_id="j_rec", auto_repair=True, llm_client=llm_recover, max_repair_retries=2)
+            self.assertEqual(idx["i"], 2)
+            self.assertEqual(res_ok.repaired_beats, ["ch01/b01"])
+
+            # Failed repair leaves disk untouched (transactional)
+            src.write_text(short_md, encoding="utf-8")
+            llm_fail = OpenAICompatClient(
+                api_key="",
+                base_url="http" + "://127.0.0.1:11434/v1",
+                transport=lambda req, t: (
+                    200,
+                    json.dumps(
+                        {"choices": [{"message": {"content": "还是短"}}], "usage": {"prompt_tokens": 5, "completion_tokens": 5}},
+                        ensure_ascii=False,
+                    ).encode("utf-8"),
+                ),
+            )
+            with self.assertRaises(ScriptCompileError):
+                compile_script_file(src, job_id="j_tx", auto_repair=True, llm_client=llm_fail, save_backup=True)
+            self.assertEqual(src.read_text(encoding="utf-8"), short_md)
+            self.assertFalse((Path(td) / "02_script.md.bak").exists())
+
+        # 6. Strict validation on speed / job_id / max_repair_retries
+        for bad_speed in (0, -1.0, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError):
+                compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="j_spd", speed=bad_speed)
+        with self.assertRaises(ValueError):
+            compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="   ")
+        with self.assertRaises(ValueError):
+            compile_script_markdown(SAMPLE_SCRIPT_MD, job_id="j_ret", max_repair_retries=True)
+
+if __name__ == "__main__":
+    unittest.main()
