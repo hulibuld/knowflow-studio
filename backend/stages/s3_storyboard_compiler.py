@@ -442,6 +442,61 @@ def validate_beat_containment(
     return ratio
 
 
+def validate_layout_diversity(
+    compiled_chapters: Sequence[Dict[str, Any]],
+    *,
+    strict: bool = False,
+) -> List[str]:
+    """FredTalk-inspired whole-episode layout diversity gate (`>= 4` beats: <=50% single primitive, no 3x consecutive same primitive+variant)."""
+    flat_beats: List[Tuple[str, str, str, Optional[str]]] = []
+    for ch in compiled_chapters:
+        ch_id = str(ch["chapter_id"])
+        for b in ch.get("beats") or []:
+            prim = str((b.get("payload") or {}).get("primitive", ""))
+            var = b.get("variant")
+            flat_beats.append((ch_id, str(b["beat_id"]), prim, str(var) if var is not None else None))
+
+    total = len(flat_beats)
+    if total < 4:
+        return []
+
+    warnings: List[str] = []
+    counts: Dict[str, int] = {}
+    for _, _, prim, _ in flat_beats:
+        counts[prim] = counts.get(prim, 0) + 1
+    for prim, cnt in sorted(counts.items()):
+        share = cnt / total
+        if share > 0.50 + 1e-9:
+            msg = (
+                f"WARN: LAYOUT_MONOTONY_DOMINANCE: primitive={prim!r} accounts for {cnt}/{total} "
+                f"({share * 100:.1f}% > 50%) of episode beats; diversify visual primitives."
+            )
+            if strict:
+                raise StoryboardCompileError(msg, field="layout_diversity", repairable=False)
+            warnings.append(msg)
+
+    run_len = 1
+    for idx in range(1, total):
+        prev_sig = (flat_beats[idx - 1][2], flat_beats[idx - 1][3])
+        cur_sig = (flat_beats[idx][2], flat_beats[idx][3])
+        if cur_sig == prev_sig:
+            run_len += 1
+            if run_len == 3:
+                ch_id, b_id, prim, var = flat_beats[idx]
+                msg = (
+                    f"WARN: LAYOUT_MONOTONY_CONSECUTIVE ({ch_id}, {b_id}): "
+                    f">=3 consecutive beats share primitive={prim!r}, variant={var!r}."
+                )
+                if strict:
+                    raise StoryboardCompileError(
+                        msg, chapter_id=ch_id, beat_id=b_id, field="layout_diversity", repairable=False
+                    )
+                warnings.append(msg)
+        else:
+            run_len = 1
+    return warnings
+
+
 def _validate_single_beat_payload(
     raw_beat: Dict[str, Any],
     *,
@@ -712,12 +767,16 @@ def _compute_chapter_visual_hash(
     beats: List[Dict[str, Any]],
 ) -> str:
     """Compute chapter `visual_hash` strictly from visual layout & design inputs (decoupled from audio/comments)."""
+    visual_beats = [
+        {k: v for k, v in b.items() if k not in ("approved", "protected")}
+        for b in beats
+    ]
     payload = {
         "chapter_id": chapter_id,
         "theme_id": theme_id,
         "effective_visual_change_s": round(float(effective_visual_change_s), 4),
         "design_sha256": design_sha256,
-        "beats": beats,
+        "beats": visual_beats,
     }
     return canonical_json_hash(payload)
 
@@ -868,6 +927,7 @@ def compile_storyboard_yaml(
     max_repair_retries: int = MAX_AUTO_REPAIR_RETRIES,
     source_path: Optional[Path | str] = None,
     save_backup: bool = True,
+    strict_diversity: bool = False,
 ) -> Tuple[StoryboardCompileResult, str]:
     """Compile `03_storyboard.yaml` string with full gates and transactional `ruamel.yaml` Auto-Repair."""
     if not isinstance(job_id, str) or not job_id.strip():
@@ -1028,7 +1088,7 @@ def compile_storyboard_yaml(
     def _resolve_theme_id(raw_val: Any, *, field_name: str, fallback: str, ch_id_ctx: Optional[str] = None) -> str:
         if raw_val is None:
             return fallback
-        if isinstance(raw_val, bool) or not isinstance(raw_val, str) or not raw_val.strip() or any(ord(c) < 32 for c in raw_val):
+        if isinstance(raw_val, bool) or not isinstance(raw_val, str) or not raw_val.strip() or any(ord(c) < 32 or ord(c) == 127 for c in raw_val):
             raise StoryboardCompileError(
                 f"INVALID_THEME_ID: {field_name} must be a non-empty single-line string, got {raw_val!r}.",
                 chapter_id=ch_id_ctx,
@@ -1084,10 +1144,39 @@ def compile_storyboard_yaml(
                     )
                     break
                 except StoryboardCompileError as exc:
+                    raw_prot = raw_b.get("protected", False)
+                    if not isinstance(raw_prot, bool):
+                        raise StoryboardCompileError(
+                            f"INVALID_BEAT_FIELD ({ch_id}, {b_id}): 'protected' must be a strict boolean, got {raw_prot!r}",
+                            chapter_id=ch_id,
+                            beat_id=b_id,
+                            field="protected",
+                            repairable=False,
+                        ) from exc
+                    raw_appr = raw_b.get("approved", False)
+                    if not isinstance(raw_appr, bool):
+                        raise StoryboardCompileError(
+                            f"INVALID_BEAT_FIELD ({ch_id}, {b_id}): 'approved' must be a strict boolean, got {raw_appr!r}",
+                            chapter_id=ch_id,
+                            beat_id=b_id,
+                            field="approved",
+                            repairable=False,
+                        ) from exc
+                    is_protected = raw_prot is True
+                    if is_protected and auto_repair and llm_client is not None:
+                        raise StoryboardCompileError(
+                            f"PROTECTED_BEAT_MODIFICATION_BLOCKED ({ch_id}, {b_id}): "
+                            f"beat is marked protected=true and cannot be auto-repaired ({exc}).",
+                            chapter_id=ch_id,
+                            beat_id=b_id,
+                            field="protected",
+                            repairable=False,
+                        ) from exc
                     can_repair = (
                         auto_repair
                         and llm_client is not None
                         and exc.repairable
+                        and not is_protected
                         and attempts < max_repair_retries
                     )
                     if not can_repair:
@@ -1161,6 +1250,7 @@ def compile_storyboard_yaml(
         )
 
     # Illustrative chart ratio warning formula
+    warnings.extend(validate_layout_diversity(compiled_chapters, strict=strict_diversity))
     illustrative_ratio = (illustrative_charts / total_data_charts) if total_data_charts > 0 else 0.0
     if total_data_charts >= ILLUSTRATIVE_WARN_MIN_CHARTS and illustrative_ratio > ILLUSTRATIVE_WARN_RATIO + 1e-12:
         warnings.append(
@@ -1230,6 +1320,7 @@ def compile_storyboard_file(
     llm_client: Optional[OpenAICompatClient] = None,
     max_repair_retries: int = MAX_AUTO_REPAIR_RETRIES,
     save_backup: bool = True,
+    strict_diversity: bool = False,
 ) -> StoryboardCompileResult:
     """Read `03_storyboard.yaml` + `02_script_compiled.json`, compile & write JSON atomically."""
     src = Path(storyboard_yaml_path)
@@ -1275,6 +1366,7 @@ def compile_storyboard_file(
         max_repair_retries=max_repair_retries,
         source_path=src,
         save_backup=save_backup,
+        strict_diversity=strict_diversity,
     )
     atomic_write_json(out, result.artifact)
     result.output_path = out
@@ -1359,6 +1451,7 @@ def add_compile_storyboard_subparser(subparsers: Any) -> None:
         help=f"Max LLM auto-repair retries per beat (default: {MAX_AUTO_REPAIR_RETRIES})",
     )
     p.add_argument("--no-backup", action="store_true", help="Skip creating .bak backup when --auto-repair modifies 03_storyboard.yaml")
+    p.add_argument("--strict-diversity", action="store_true", help="Fail-fast on layout monotony (>50%% single primitive or >=3 consecutive repeats)")
     p.add_argument("--max-cost-usd", type=float, default=None, help="Hard USD budget circuit breaker for --auto-repair LLM calls")
     p.add_argument("--json", action="store_true", help="Print compiled storyboard summary as JSON")
     p.set_defaults(func=_cmd_compile_storyboard)
@@ -1395,6 +1488,7 @@ def _cmd_compile_storyboard(args: argparse.Namespace) -> int:
             llm_client=llm_client,
             max_repair_retries=args.max_repair_retries,
             save_backup=not args.no_backup,
+            strict_diversity=bool(args.strict_diversity),
         )
     except (StoryboardCompileError, FileNotFoundError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}")

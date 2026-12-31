@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 
 def _check_single_line_text(value: str, field_name: str) -> str:
@@ -258,6 +258,9 @@ class BeatStoryboardSchema(BaseModel):
     chapter_id: str = Field(..., pattern=r"^ch\d{2,}$")
     beat_id: str = Field(..., pattern=r"^b\d{2,}$")
     primitive_min_dur_ms: int = Field(default=3000, ge=500, le=15000)
+    variant: Optional[str] = Field(default=None, pattern=r"^[a-z0-9_]{1,48}$")
+    approved: StrictBool = False
+    protected: StrictBool = False
     payload: PrimitivePayload
     sfx_cue: Optional[str] = None
 

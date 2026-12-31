@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "description": "Searchable visual primitive and variant registry for KnowFlow Studio Stage 3 storyboard selection.",
+  "primitives": [
+    {
+      "primitive": "editorial_card",
+      "variant": "glass_card",
+      "label": "要点卡片（毛玻璃/高对比）",
+      "use_cases": ["要点总结", "核心结论", "概念定义", "长回复拎要点"],
+      "keywords": ["要点", "结论", "总结", "定义", "概念", "核心", "卡片", "bullet", "summary", "takeaway"],
+      "avoid_when": ["连续超过2个纯文字页", "有精确时间顺序或数值对比时"]
+    },
+    {
+      "primitive": "editorial_card",
+      "variant": "chapter_opener",
+      "label": "章节揭示卡",
+      "use_cases": ["章节开场", "话题切换", "阶段过渡"],
+      "keywords": ["章节", "开场", "过渡", "转折", "下一部分", "chapter", "transition"],
+      "avoid_when": ["章内普通论证句"]
+    },
+    {
+      "primitive": "timeline_cycle",
+      "variant": "step_chain",
+      "label": "步骤折行串起 / 流程演进",
+      "use_cases": ["工作流拆解", "因果链条", "操作步骤", "技术原理"],
+      "keywords": ["步骤", "流程", "原理", "机制", "链路", "顺序", "演化", "workflow", "steps", "pipeline"],
+      "avoid_when": ["无先后关系的并列要点"]
+    },
+    {
+      "primitive": "timeline_cycle",
+      "variant": "milestone_arc",
+      "label": "历史时间轴 / 阶段里程碑",
+      "use_cases": ["历史事件", "年代变迁", "版本迭代"],
+      "keywords": ["历史", "年代", "时间线", "里程碑", "发展", "世纪", "timeline", "history", "era"],
+      "avoid_when": ["非时间顺序的静态分类"]
+    },
+    {
+      "primitive": "split_compare",
+      "variant": "vs_columns",
+      "label": "双栏对比（方案 A vs 方案 B）",
+      "use_cases": ["优缺点对比", "传统与现代对比", "同步与异步对比"],
+      "keywords": ["对比", "区别", "差异", "优缺点", "vs", "相比", "反观", "compare", "contrast", "tradeoff"],
+      "avoid_when": ["单一对象介绍"]
+    },
+    {
+      "primitive": "split_compare",
+      "variant": "before_after",
+      "label": "前后对照（改造前 vs 改造后）",
+      "use_cases": ["优化前后", "政策前后", "误区与真相"],
+      "keywords": ["之前", "之后", "改造", "升级", "误区", "真相", "before", "after", "myth"],
+      "avoid_when": ["无对照关系的陈述"]
+    },
+    {
+      "primitive": "data_chart",
+      "variant": "trend_line",
+      "label": "折线走势图",
+      "use_cases": ["年度趋势", "增长曲线", "指标波动"],
+      "keywords": ["趋势", "走势", "增长", "下降", "曲线", "数据", "占比", "trend", "line", "growth", "data"],
+      "avoid_when": ["原文无具体数字且非示意趋势"]
+    },
+    {
+      "primitive": "data_chart",
+      "variant": "bar_rank",
+      "label": "柱状对比 / 排名图",
+      "use_cases": ["多主体数值比较", "份额排名", "成本价格对比"],
+      "keywords": ["排名", "份额", "价格", "成本", "产值", "柱状", "数据", "bar", "price", "cost", "rank"],
+      "avoid_when": ["原文无数值依据"]
+    },
+    {
+      "primitive": "evidence_doc",
+      "variant": "quote_highlight",
+      "label": "文献原话高亮卡",
+      "use_cases": ["古籍/论文/财报原话引用", "权威声明", "法条摘录"],
+      "keywords": ["原文", "引用", "史料", "论文", "财报", "法条", "报告", "原话", "quote", "citation", "evidence"],
+      "avoid_when": ["无明确出处的二手概括"]
+    },
+    {
+      "primitive": "media_stage",
+      "variant": "screen_focus",
+      "label": "录屏/界面局部聚焦",
+      "use_cases": ["软件操作演示", "网页截图展示", "真实产品界面"],
+      "keywords": ["录屏", "界面", "演示", "操作", "截图", "网页", "产品", "screen", "ui", "demo"],
+      "avoid_when": ["缺少已授权本地素材"]
+    },
+    {
+      "primitive": "media_stage",
+      "variant": "terminal_output",
+      "label": "代码终端运行 / 命令输出",
+      "use_cases": ["CLI 命令演示", "构建日志", "代码终端结果"],
+      "keywords": ["代码", "终端", "命令", "脚本", "cli", "terminal", "code", "shell"],
+      "avoid_when": ["非代码/命令行内容"]
+    }
+  ]
+}
