@@ -24,6 +24,8 @@ import json
 import math
 import os
 import re
+import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,6 +40,7 @@ from backend.core.tn import (
     format_tn_summary,
     load_polyphone_lexicon,
 )
+from backend.core.telemetry import CostGuard
 from backend.providers.llm.openai_compat import OpenAICompatClient
 
 MIN_VISUAL_CHANGE_S = 3.5
@@ -660,6 +663,20 @@ def _request_llm_beat_repair(
     return repaired
 
 
+def _extract_normalized_inline_tags(text: str) -> Counter[Tuple[str, ...]]:
+    """Extract multiset of normalized `(kind, surface, value[, fallback])` for `{{say:...}}`/`{{pron:...}}`."""
+    counts: Counter[Tuple[str, ...]] = Counter()
+    for raw_tag in _INLINE_OVERRIDE_TAG_RE.findall(text):
+        inner = raw_tag[2:-2]
+        kind, rest = inner.split(":", 1)
+        kind_l = kind.strip().lower()
+        parts = [re.sub(r"\s+", " ", unicodedata.normalize("NFKC", part).strip()) for part in rest.split("|")]
+        if kind_l == "pron" and len(parts) >= 2:
+            parts[1] = parts[1].lower().replace("ü", "v").replace("u:", "v")
+        counts[(kind_l, *parts)] += 1
+    return counts
+
+
 def _validate_no_provider_tags(beat: CompiledBeatScript) -> None:
     for field_name, val in (("display", beat.display), ("spoken", beat.spoken)):
         if _FORBIDDEN_PROVIDER_TAG_RE.search(val):
@@ -785,7 +802,7 @@ def compile_script_markdown(
         for beat in ch.beats:
             effective_allow_fast = bool(allow_fast_beat or beat.allow_fast)
             beat_text = beat.raw_text
-            required_inline_tags = _INLINE_OVERRIDE_TAG_RE.findall(beat.raw_text)
+            required_inline_tags = _extract_normalized_inline_tags(beat.raw_text)
             attempts = 0
             while True:
                 try:
@@ -858,14 +875,15 @@ def compile_script_markdown(
                             max_chars=style_cfg.max_beat_chars,
                         )
                         try:
-                            # Enforce preservation of all original {{say:...}} / {{pron:...}} tags
+                            # Enforce preservation of all original {{say:...}} / {{pron:...}} tags (whitespace/NFKC normalized)
                             if required_inline_tags:
-                                repaired_tags = _INLINE_OVERRIDE_TAG_RE.findall(new_body)
-                                missing_tags = [
-                                    t for t in required_inline_tags
-                                    if repaired_tags.count(t) < required_inline_tags.count(t)
-                                ]
-                                if missing_tags:
+                                repaired_tags = _extract_normalized_inline_tags(new_body)
+                                missing_counter = required_inline_tags - repaired_tags
+                                if missing_counter:
+                                    missing_tags = [
+                                        f"{{{{{t[0]}:{'|'.join(t[1:])}}}}}"
+                                        for t in missing_counter.elements()
+                                    ]
                                     raise ValueError(
                                         f"Auto-repair dropped required inline tag(s): {missing_tags}"
                                     )
@@ -1076,6 +1094,7 @@ def add_compile_script_subparser(subparsers: Any) -> None:
         help=f"Max LLM auto-repair retries per beat (default: {MAX_AUTO_REPAIR_RETRIES})",
     )
     p.add_argument("--no-backup", action="store_true", help="Skip creating .bak backup when --auto-repair modifies 02_script.md")
+    p.add_argument("--max-cost-usd", type=float, default=None, help="Hard USD budget circuit breaker for --auto-repair LLM calls")
     p.add_argument("--json", action="store_true", help="Print compiled artifact summary as JSON")
     p.set_defaults(func=_cmd_compile_script)
 
@@ -1087,8 +1106,12 @@ def _cmd_compile_script(args: argparse.Namespace) -> int:
     if args.min_visual_change_s is not None:
         cli_overrides["estimated_visual_change_s"] = args.min_visual_change_s
     try:
+        cost_guard = CostGuard(max_cost_usd=args.max_cost_usd) if args.max_cost_usd is not None else None
         llm_client = (
-            OpenAICompatClient(model=(os.environ.get("OPENAI_MODEL") or "gpt-4o-mini"))
+            OpenAICompatClient(
+                model=(os.environ.get("OPENAI_MODEL") or "gpt-4o-mini"),
+                cost_guard=cost_guard,
+            )
             if args.auto_repair
             else None
         )
@@ -1107,7 +1130,7 @@ def _cmd_compile_script(args: argparse.Namespace) -> int:
             max_repair_retries=args.max_repair_retries,
             save_backup=not args.no_backup,
         )
-    except (ScriptCompileError, FileNotFoundError, ValueError) as exc:
+    except (ScriptCompileError, FileNotFoundError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}")
         return 1
 

@@ -531,5 +531,81 @@ class TestM11ScriptCompiler(unittest.TestCase):
         self.assertEqual(ns.max_repair_retries, 3)
         self.assertTrue(ns.no_backup)
 
+    def test_external_review_round3_cost_guard_cli_runtime_error_and_normalized_tags(self) -> None:
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from backend.cli.main import build_parser, main as cli_main
+
+        # 1. CLI exposes --max-cost-usd
+        ns = build_parser().parse_args(
+            ["compile-script", "02_script.md", "--auto-repair", "--max-cost-usd", "0.05"]
+        )
+        self.assertEqual(ns.max_cost_usd, 0.05)
+
+        # 2. Missing OPENAI_API_KEY / CostBudgetExceededError returns exit code 1 with clean ERROR (no traceback)
+        with tempfile.TemporaryDirectory() as td:
+            md_path = Path(td) / "short.md"
+            md_path.write_text("## Chapter [ch01] 短句\n### Beat [b01]\n太短了。\n", encoding="utf-8")
+            buf = io.StringIO()
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "", "OPENAI_BASE_URL": "https://api.openai.com/v1"}, clear=False):
+                with redirect_stdout(buf):
+                    rc = cli_main(["compile-script", str(md_path), "--auto-repair", "--max-cost-usd", "0.05"])
+            self.assertEqual(rc, 1)
+            self.assertIn("ERROR:", buf.getvalue())
+            self.assertIn("OPENAI_API_KEY", buf.getvalue())
+
+            # Budget circuit breaker (0.0 USD) blocks before HTTP call and exits cleanly with code 1
+            buf2 = io.StringIO()
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test-1234567890", "OPENAI_BASE_URL": "https://api.openai.com/v1"}, clear=False):
+                with redirect_stdout(buf2):
+                    rc2 = cli_main(["compile-script", str(md_path), "--auto-repair", "--max-cost-usd", "0.0"])
+            self.assertEqual(rc2, 1)
+            self.assertIn("ERROR:", buf2.getvalue())
+
+        def _fake_llm_client(responses: list[str]) -> OpenAICompatClient:
+            it = iter(responses)
+
+            def _transport(_req, _timeout):
+                content = next(it)
+                payload = {
+                    "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+                }
+                return 200, json.dumps(payload).encode("utf-8")
+
+            return OpenAICompatClient(api_key="sk-test-123", transport=_transport)
+
+        # 3. Auto-Repair allows harmless whitespace/NFKC normalization of inline tags while rejecting semantic drops
+        md_norm = (
+            "## Chapter [ch01] 规范化\n"
+            "### Beat [b01]\n"
+            "{{pron:重耳|chong2  er3}}和{{say:２０２５| 二零二五}}。\n"
+        )
+        ok_client = _fake_llm_client([
+            "今天我们来讲述{{pron:重耳|chong2 er3}}和{{say:2025|二零二五}}之间跨越千年的历史对比故事。"
+        ])
+        res_ok, _ = compile_script_markdown(
+            md_norm,
+            job_id="norm_tag_ok",
+            auto_repair=True,
+            llm_client=ok_client,
+        )
+        self.assertEqual(res_ok.repaired_beats, ["ch01/b01"])
+
+        bad_client = _fake_llm_client([
+            "今天我们来讲述{{pron:重耳|zhong4 er3}}和{{say:2025|二零二五}}之间跨越千年的历史对比故事。",
+            "今天我们来讲述{{pron:重耳|zhong4 er3}}和{{say:2025|二零二五}}之间跨越千年的历史对比故事。",
+        ])
+        with self.assertRaises(ScriptCompileError) as ctx_bad:
+            compile_script_markdown(
+                md_norm,
+                job_id="norm_tag_bad",
+                auto_repair=True,
+                llm_client=bad_client,
+            )
+        self.assertIn("dropped required inline tag", str(ctx_bad.exception))
+
 if __name__ == "__main__":
     unittest.main()
