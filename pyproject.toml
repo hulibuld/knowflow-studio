@@ -46,7 +46,7 @@ where = ["."]
 include = ["backend*"]
 
 [tool.setuptools.package-data]
-"backend.assets" = ["*.json", "*.yaml", "*.yml"]
+"backend.assets" = ["*.json", "*.yaml", "*.yml", "*.md"]
 
 [tool.ruff]
 line-length = 100

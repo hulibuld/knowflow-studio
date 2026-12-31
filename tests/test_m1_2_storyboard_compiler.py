@@ -1,4 +1,4 @@
-"""Milestone 1-2 (`backend/stages/s3_storyboard_compiler.py` & `templates/DESIGN.default.md`) contract tests."""
+"""Milestone 1-2 (`backend/stages/s3_storyboard_compiler.py` & `backend/assets/DESIGN.default.md`) contract tests."""
 
 from __future__ import annotations
 
@@ -645,6 +645,156 @@ class TestM12StoryboardCompiler(unittest.TestCase):
                         assets_dir=adir,
                         prod=True,
                     )
+
+
+
+    def test_external_review_4_fixes(self) -> None:
+        """Regression tests for external review 2 P1 + 2 P2 fixes."""
+        from backend.core.storage import sha256_bytes
+        from backend.stages.s3_storyboard_compiler import load_design_spec
+
+        # 1. [P1] Custom --assets-dir (non-'assets' folder name) round-trip compile twice
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            custom_media = root / "my_media_folder"
+            custom_media.mkdir()
+            (custom_media / "hero.png").write_bytes(b"fake-png-bytes")
+            sc_path = root / "02_script_compiled.json"
+            sb_path = root / "03_storyboard.yaml"
+            out_path = root / "03_storyboard_compiled.json"
+            manifest_path = root / "asset_manifest.json"
+
+            sc_one = {
+                "job_id": "j_custom_assets",
+                "chapters": [
+                    {
+                        "chapter_id": "ch01",
+                        "beats": [
+                            {
+                                "chapter_id": "ch01",
+                                "beat_id": "b01",
+                                "display": "展示自定义素材目录里的英雄配图。",
+                                "spoken": "展示自定义素材目录里的英雄配图。",
+                            }
+                        ],
+                    }
+                ],
+            }
+            sc_path.write_text(json.dumps(sc_one, ensure_ascii=False), encoding="utf-8")
+            sb_path.write_text(
+                "chapters:\n"
+                "  - chapter_id: ch01\n"
+                "    beats:\n"
+                "      - beat_id: b01\n"
+                "        payload:\n"
+                "          primitive: media_stage\n"
+                "          asset_id: hero\n"
+                "          caption: 英雄配图\n",
+                encoding="utf-8",
+            )
+            # First compile auto-registers `assets/hero.png` into asset_manifest.json
+            res1 = compile_storyboard_file(
+                sb_path,
+                script_compiled_path=sc_path,
+                output_path=out_path,
+                job_id="j_custom_assets",
+                assets_dir=custom_media,
+                asset_manifest_path=manifest_path,
+                prod=False,
+            )
+            self.assertTrue(manifest_path.exists())
+            self.assertTrue(any("unknown" in w.lower() for w in res1.warnings))
+            # Second compile with identical args must succeed (round-trip)
+            res2 = compile_storyboard_file(
+                sb_path,
+                script_compiled_path=sc_path,
+                output_path=out_path,
+                job_id="j_custom_assets",
+                assets_dir=custom_media,
+                asset_manifest_path=manifest_path,
+                prod=False,
+            )
+            self.assertEqual(res1.artifact["chapters"][0]["visual_hash"], res2.artifact["chapters"][0]["visual_hash"])
+
+        # 2. [P1] Packaged backend/assets/DESIGN.default.md + pyproject.toml includes "*.md"
+        packaged_design = Path("backend/assets/DESIGN.default.md")
+        self.assertTrue(packaged_design.is_file())
+        self.assertFalse(Path("templates/DESIGN.default.md").exists())
+        text, digest = load_design_spec()
+        self.assertEqual(digest, sha256_bytes(packaged_design.read_bytes()))
+        self.assertIn("editorial_light", text)
+        pyproject_text = Path("pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"*.md"', pyproject_text)
+
+        # 3. [P2] Explicit empty source_text="" must NOT fall back to script text (fail-closed)
+        sc_chart = {
+            "job_id": "j_empty_src",
+            "chapters": [
+                {
+                    "chapter_id": "ch01",
+                    "beats": [
+                        {
+                            "chapter_id": "ch01",
+                            "beat_id": "b01",
+                            "display": "2025年核心指标同比增长99%。",
+                            "spoken": "2025年核心指标同比增长99%。",
+                        }
+                    ],
+                }
+            ],
+        }
+        sb_chart = (
+            "chapters:\n"
+            "  - chapter_id: ch01\n"
+            "    beats:\n"
+            "      - beat_id: b01\n"
+            "        payload:\n"
+            "          primitive: data_chart\n"
+            "          chart_type: bar\n"
+            "          title: 增速对比\n"
+            "          source_quotes:\n"
+            "            - 2025年核心指标同比增长99%\n"
+            "          points:\n"
+            "            - label: '2025'\n"
+            "              value: 99.0\n"
+            "            - label: 基准\n"
+            "              value: 99.0\n"
+        )
+        with self.assertRaises(StoryboardCompileError) as ctx_empty:
+            compile_storyboard_yaml(sb_chart, script_compiled=sc_chart, job_id="j_empty_src", source_text="")
+        self.assertIn("DATA_CHART_QUOTE_NOT_FOUND", str(ctx_empty.exception))
+
+        # 4. [P2] Reversed beat order [b02, b01] vs script [b01, b02] fails fast with BEAT_ORDER_MISMATCH
+        sc_ord = {
+            "job_id": "j_ord",
+            "chapters": [
+                {
+                    "chapter_id": "ch01",
+                    "beats": [
+                        {"chapter_id": "ch01", "beat_id": "b01", "display": "第一条旁白介绍背景。", "spoken": "第一条旁白介绍背景。"},
+                        {"chapter_id": "ch01", "beat_id": "b02", "display": "第二条旁白展开分析。", "spoken": "第二条旁白展开分析。"},
+                    ],
+                }
+            ],
+        }
+        sb_rev = (
+            "chapters:\n"
+            "  - chapter_id: ch01\n"
+            "    beats:\n"
+            "      - beat_id: b02\n"
+            "        payload:\n"
+            "          primitive: editorial_card\n"
+            "          title: 核心分析\n"
+            "          bullets: [结构拆解]\n"
+            "      - beat_id: b01\n"
+            "        payload:\n"
+            "          primitive: editorial_card\n"
+            "          title: 背景概览\n"
+            "          bullets: [历史沿革]\n"
+        )
+        with self.assertRaises(StoryboardCompileError) as ctx_ord:
+            compile_storyboard_yaml(sb_rev, script_compiled=sc_ord, job_id="j_ord")
+        self.assertIn("BEAT_ORDER_MISMATCH", str(ctx_ord.exception))
 
 
 if __name__ == "__main__":

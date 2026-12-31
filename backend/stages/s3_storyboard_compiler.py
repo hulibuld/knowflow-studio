@@ -182,7 +182,7 @@ def load_design_spec(
     design_md_path: Optional[Path | str] = None,
     style_profile_dir: Optional[Path | str] = None,
 ) -> Tuple[str, str]:
-    """Load visual design markdown (`CLI > --style-profile/DESIGN.md > templates/DESIGN.default.md`)."""
+    """Load visual design markdown (`CLI > --style-profile/DESIGN.md > backend/assets/DESIGN.default.md`)."""
     candidates: List[Path] = []
     if design_md_path is not None:
         p = Path(design_md_path).expanduser()
@@ -194,8 +194,8 @@ def load_design_spec(
     if style_profile_dir is not None:
         candidates.append(Path(style_profile_dir).expanduser() / "DESIGN.md")
 
-    repo_default = Path(__file__).resolve().parents[2] / "templates" / "DESIGN.default.md"
-    candidates.append(repo_default)
+    packaged_default = Path(__file__).resolve().parents[1] / "assets" / "DESIGN.default.md"
+    candidates.append(packaged_default)
 
     for cand in candidates:
         if cand.exists() and cand.is_file():
@@ -746,7 +746,11 @@ def _resolve_and_validate_asset_manifest(
             if assets_root is not None:
                 norm_entry_path = entry.path.replace("\\", "/")
                 candidates: List[Path] = [assets_root.parent / entry.path]
-                if not norm_entry_path.startswith("assets/"):
+                if norm_entry_path.startswith("assets/"):
+                    rel_under_assets = norm_entry_path[len("assets/"):]
+                    if rel_under_assets:
+                        candidates.append(assets_root / rel_under_assets)
+                else:
                     candidates.append(assets_root / entry.path)
                 resolved_ok: Optional[Path] = None
                 for raw_cand in candidates:
@@ -862,7 +866,7 @@ def compile_storyboard_yaml(
     script_beat_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
     script_order: List[Tuple[str, str]] = []
     corpus_parts: List[str] = []
-    if source_text:
+    if source_text is not None:
         corpus_parts.append(source_text)
     for ch in script_chapters:
         ch_id = str(ch["chapter_id"])
@@ -877,7 +881,7 @@ def compile_storyboard_yaml(
                 )
             script_beat_map[key] = b
             script_order.append(key)
-            if not source_text:
+            if source_text is None:
                 corpus_parts.append(str(b.get("display", "")))
                 corpus_parts.append(str(b.get("spoken", "")))
     normalized_corpus = normalize_for_quote_match("\n".join(corpus_parts))
@@ -984,6 +988,12 @@ def compile_storyboard_yaml(
         raise StoryboardCompileError(
             f"BEAT_BINDING_MISMATCH between 02_script_compiled.json and 03_storyboard.yaml: "
             + ", ".join(parts_msg),
+            field="beat_binding",
+        )
+    if sb_keys != script_order:
+        raise StoryboardCompileError(
+            f"BEAT_ORDER_MISMATCH: 03_storyboard.yaml beat order {sb_keys} does not match "
+            f"02_script_compiled.json order {script_order}.",
             field="beat_binding",
         )
 
