@@ -1,4 +1,4 @@
-"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`, `knowflow assets`, `knowflow compile-script`, `knowflow compile-storyboard`, `knowflow voice`, `knowflow align`)."""
+"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`, `knowflow assets`, `knowflow compile-script`, `knowflow compile-storyboard`, `knowflow voice`, `knowflow align`, `knowflow render`)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from backend.stages.s2_script_compiler import add_compile_script_subparser
 from backend.stages.s3_storyboard_compiler import add_compile_storyboard_subparser
 from backend.stages.s4_voice import add_voice_subparser
 from backend.stages.s5_timeline_compiler import add_align_subparser
+from backend.stages.s6_render import add_render_subparser
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -43,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_compile_storyboard_subparser(subparsers)
     add_voice_subparser(subparsers)
     add_align_subparser(subparsers)
+    add_render_subparser(subparsers)
 
     p_doc = subparsers.add_parser("doctor", help="Run HardwareProbe v2 & FFmpeg/cache diagnostics")
     p_doc.add_argument("--cache-dir", type=str, default=None, help="Override cache dir")
