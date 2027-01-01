@@ -16,7 +16,7 @@
   - **CLI 编排与示例**：统一 `knowflow run` / `knowflow retake`（双哈希级联失效与单章重拍）、离线 `--demo`（`fixtures/demo_science/`）以及首个 3 分钟科普示例工程（`examples/first_3min_video/`）。
 - **ADR-001（`docs/adr/001-render-stack.md`）**：当前状态为 `Proposed`，待实机 `S0-2` 渲染栈压测后最终锁定。
 
-> 说明：当前仓库内自动化测试（107 项）与示例视频基于确定性离线开发后端验证通过；生产模式（`--prod`）需接入真实的 Fish Audio / Qwen3-ForcedAligner 与 Playwright-CDP 渲染环境。
+> 说明：当前仓库内自动化测试（108 项）与示例视频基于确定性离线开发后端验证通过；生产模式（`--prod`）需接入真实的 Fish Audio / Qwen3-ForcedAligner 与 Playwright-CDP 渲染环境。
 
 ## 快速上手
 

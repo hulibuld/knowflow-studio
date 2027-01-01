@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
+from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from backend.core.lock import JobLock, JobLockTimeoutError
@@ -83,6 +84,20 @@ _WRAPPED_STAGE_ERRORS = (
     RenderLayoutError,
     QAProbeError,
 )
+
+def _load_artifact_json(path: Path, model_cls: Any, *, label: str) -> Tuple[str, Any]:
+    """Load and validate an existing JSON artifact, wrapping corrupt JSON/schema into PipelineError."""
+    _check_not_symlink(path, label=label)
+    try:
+        raw = path.read_text(encoding="utf-8")
+        obj = model_cls.model_validate_json(raw)
+        return raw, obj
+    except (ValidationError, ValueError, OSError) as exc:
+        raise PipelineError(
+            "PIPELINE_ARTIFACT_INVALID",
+            f"Invalid or corrupt {label}: {exc}",
+        ) from exc
+
 
 CHAPTER_ID_RE = re.compile(r"^ch\d{2,}$")
 BEAT_ID_RE = re.compile(r"^b\d{2,}$")
@@ -688,14 +703,14 @@ def run_demo(
                 dst_p.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_p, dst_p)
 
-            script_art = ScriptCompiledArtifact.model_validate_json(
-                (out_dir / "02_script_compiled.json").read_text(encoding="utf-8")
+            _, script_art = _load_artifact_json(
+                out_dir / "02_script_compiled.json", ScriptCompiledArtifact, label="02_script_compiled.json"
             )
-            sb_art = StoryboardCompiledArtifact.model_validate_json(
-                (out_dir / "03_storyboard_compiled.json").read_text(encoding="utf-8")
+            _, sb_art = _load_artifact_json(
+                out_dir / "03_storyboard_compiled.json", StoryboardCompiledArtifact, label="03_storyboard_compiled.json"
             )
-            voice_art = VoiceManifestArtifact.model_validate_json(
-                (out_dir / "04_voice_manifest.json").read_text(encoding="utf-8")
+            _, voice_art = _load_artifact_json(
+                out_dir / "04_voice_manifest.json", VoiceManifestArtifact, label="04_voice_manifest.json"
             )
 
             job_state = _load_or_init_job_state(
@@ -827,6 +842,8 @@ def run_demo(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
+    except (ValidationError, json.JSONDecodeError) as exc:
+        raise PipelineError("PIPELINE_ARTIFACT_INVALID", f"Invalid or corrupt JSON/schema artifact: {exc}") from exc
     except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
@@ -937,6 +954,16 @@ def run_pipeline(
             final_mp4_path: Optional[Path] = None
 
             try:
+                # Guard against symlinked compiled artifacts anywhere in proj_dir
+                for _art_name in (
+                    "02_script_compiled.json",
+                    "03_storyboard_compiled.json",
+                    "04_voice_manifest.json",
+                    "05_timeline_compiled.json",
+                    "06_render_manifest.json",
+                ):
+                    _check_not_symlink(proj_dir / _art_name, label=_art_name)
+
                 # Stage 2: Script compile
                 if "s2_script" in active_stages:
                     _check_not_symlink(script_md, label="02_script.md")
@@ -964,6 +991,12 @@ def run_pipeline(
 
                 # Stage 3: Storyboard compile
                 if "s3_storyboard" in active_stages:
+                    if (proj_dir / "02_script_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "02_script_compiled.json",
+                            ScriptCompiledArtifact,
+                            label="02_script_compiled.json",
+                        )
                     sb_yaml = proj_dir / "03_storyboard.yaml"
                     _check_not_symlink(sb_yaml, label="03_storyboard.yaml")
                     if not sb_yaml.is_file():
@@ -987,6 +1020,12 @@ def run_pipeline(
 
                 # Stage 4: Voice synthesis
                 if "s4_voice" in active_stages:
+                    if (proj_dir / "02_script_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "02_script_compiled.json",
+                            ScriptCompiledArtifact,
+                            label="02_script_compiled.json",
+                        )
                     t_s = time.monotonic()
                     rem_budget = (
                         max(0.0, max_cost_usd - cost_guard.spent_usd)
@@ -1012,6 +1051,24 @@ def run_pipeline(
 
                 # Stage 5: Forced alignment & timeline compile
                 if "s5_align" in active_stages:
+                    if (proj_dir / "02_script_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "02_script_compiled.json",
+                            ScriptCompiledArtifact,
+                            label="02_script_compiled.json",
+                        )
+                    if (proj_dir / "04_voice_manifest.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "04_voice_manifest.json",
+                            VoiceManifestArtifact,
+                            label="04_voice_manifest.json",
+                        )
+                    if (proj_dir / "03_storyboard_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "03_storyboard_compiled.json",
+                            StoryboardCompiledArtifact,
+                            label="03_storyboard_compiled.json",
+                        )
                     t_s = time.monotonic()
                     rem_budget = (
                         max(0.0, max_cost_usd - cost_guard.spent_usd)
@@ -1044,6 +1101,18 @@ def run_pipeline(
 
                 # Stage 6a: Render chapters
                 if "s6_render" in active_stages:
+                    if (proj_dir / "03_storyboard_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "03_storyboard_compiled.json",
+                            StoryboardCompiledArtifact,
+                            label="03_storyboard_compiled.json",
+                        )
+                    if (proj_dir / "05_timeline_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "05_timeline_compiled.json",
+                            TimelineCompiledArtifact,
+                            label="05_timeline_compiled.json",
+                        )
                     t_s = time.monotonic()
                     compile_render_file(
                         proj_dir / "03_storyboard_compiled.json",
@@ -1065,6 +1134,24 @@ def run_pipeline(
 
                 # Stage 6b: Master mix, mux & 6-item QA
                 if "s6_export" in active_stages:
+                    if (proj_dir / "06_render_manifest.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "06_render_manifest.json",
+                            RenderManifestArtifact,
+                            label="06_render_manifest.json",
+                        )
+                    if (proj_dir / "05_timeline_compiled.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "05_timeline_compiled.json",
+                            TimelineCompiledArtifact,
+                            label="05_timeline_compiled.json",
+                        )
+                    if (proj_dir / "04_voice_manifest.json").is_file():
+                        _load_artifact_json(
+                            proj_dir / "04_voice_manifest.json",
+                            VoiceManifestArtifact,
+                            label="04_voice_manifest.json",
+                        )
                     t_s = time.monotonic()
                     exp_art, qa_rep = export_final_file(
                         proj_dir / "06_render_manifest.json",
@@ -1111,6 +1198,8 @@ def run_pipeline(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
+    except (ValidationError, json.JSONDecodeError) as exc:
+        raise PipelineError("PIPELINE_ARTIFACT_INVALID", f"Invalid or corrupt JSON/schema artifact: {exc}") from exc
     except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
@@ -1179,27 +1268,31 @@ def retake_chapter(
             prev_script: Optional[ScriptCompiledArtifact] = None
             prev_sb: Optional[StoryboardCompiledArtifact] = None
             prev_voice: Optional[VoiceManifestArtifact] = None
+            prev_timeline: Optional[TimelineCompiledArtifact] = None
             prev_render: Optional[RenderManifestArtifact] = None
             prev_script_raw: Optional[str] = None
             prev_sb_raw: Optional[str] = None
             prev_voice_raw: Optional[str] = None
 
             if (proj_dir / "02_script_compiled.json").is_file():
-                _check_not_symlink(proj_dir / "02_script_compiled.json", label="02_script_compiled.json")
-                prev_script_raw = (proj_dir / "02_script_compiled.json").read_text(encoding="utf-8")
-                prev_script = ScriptCompiledArtifact.model_validate_json(prev_script_raw)
+                prev_script_raw, prev_script = _load_artifact_json(
+                    proj_dir / "02_script_compiled.json", ScriptCompiledArtifact, label="02_script_compiled.json"
+                )
             if (proj_dir / "03_storyboard_compiled.json").is_file():
-                _check_not_symlink(proj_dir / "03_storyboard_compiled.json", label="03_storyboard_compiled.json")
-                prev_sb_raw = (proj_dir / "03_storyboard_compiled.json").read_text(encoding="utf-8")
-                prev_sb = StoryboardCompiledArtifact.model_validate_json(prev_sb_raw)
+                prev_sb_raw, prev_sb = _load_artifact_json(
+                    proj_dir / "03_storyboard_compiled.json", StoryboardCompiledArtifact, label="03_storyboard_compiled.json"
+                )
             if (proj_dir / "04_voice_manifest.json").is_file():
-                _check_not_symlink(proj_dir / "04_voice_manifest.json", label="04_voice_manifest.json")
-                prev_voice_raw = (proj_dir / "04_voice_manifest.json").read_text(encoding="utf-8")
-                prev_voice = VoiceManifestArtifact.model_validate_json(prev_voice_raw)
+                prev_voice_raw, prev_voice = _load_artifact_json(
+                    proj_dir / "04_voice_manifest.json", VoiceManifestArtifact, label="04_voice_manifest.json"
+                )
+            if (proj_dir / "05_timeline_compiled.json").is_file():
+                _, prev_timeline = _load_artifact_json(
+                    proj_dir / "05_timeline_compiled.json", TimelineCompiledArtifact, label="05_timeline_compiled.json"
+                )
             if (proj_dir / "06_render_manifest.json").is_file():
-                _check_not_symlink(proj_dir / "06_render_manifest.json", label="06_render_manifest.json")
-                prev_render = RenderManifestArtifact.model_validate_json(
-                    (proj_dir / "06_render_manifest.json").read_text(encoding="utf-8")
+                _, prev_render = _load_artifact_json(
+                    proj_dir / "06_render_manifest.json", RenderManifestArtifact, label="06_render_manifest.json"
                 )
 
             job_state = _load_or_init_job_state(
@@ -1538,6 +1631,16 @@ def retake_chapter(
                             telemetry=telemetry,
                         )
                         s4_committed = True
+                    # S4 committed durably: mark target chapter S5_ALIGN and S6_EXPORT DIRTY in job.json
+                    # so any subsequent S5/S6a failure is guaranteed to self-heal on retry or cross-chapter retake.
+                    ch_entry = job_state.chapters.get(ch_target) or ChapterHashState(chapter_id=ch_target)
+                    ch_entry.audio_hash = new_target_sc.audio_hash
+                    ch_entry.stage_status[StageName.S4_VOICE] = ArtifactStatus.CLEAN
+                    ch_entry.stage_status[StageName.S5_ALIGN] = ArtifactStatus.DIRTY
+                    ch_entry.stage_status[StageName.S6_EXPORT] = ArtifactStatus.DIRTY
+                    job_state.chapters[ch_target] = ch_entry
+                    _save_job_state(proj_dir, job_state)
+
                     executed_stages.append(StageName.S4_VOICE.value)
                     telemetry.record_stage_timing("s4_voice", int((time.monotonic() - t_s4) * 1000))
                     new_vc_by_id = {c.chapter_id: c for c in voice_art.chapters}
@@ -1549,10 +1652,45 @@ def retake_chapter(
                     compiled_written = True
                     skipped_stages.append(StageName.S4_VOICE.value)
 
+                # Cross-stage staleness check for Stage 5 (covers post-S4-commit failures on retry or other chapters)
+                cur_vc_by_id = {c.chapter_id: c for c in voice_art.chapters} if voice_art is not None else {}
+                cur_sc_by_id = {c.chapter_id: c for c in effective_script.chapters}
+                cur_sb_by_id = {c.chapter_id: c for c in effective_sb.chapters}
+                prev_tl_by_id = {c.chapter_id: c for c in prev_timeline.chapters} if prev_timeline is not None else {}
+                dirty_non_target_set = set(dirty_non_target_chapters)
+
+                timeline_stale = (
+                    prev_timeline is None
+                    or prev_timeline.fps != fps
+                    or not (proj_dir / "05_timeline_compiled.json").is_file()
+                )
+                if not timeline_stale:
+                    for cid, sc_c in cur_sc_by_id.items():
+                        tl_c = prev_tl_by_id.get(cid)
+                        vc_c = cur_vc_by_id.get(cid)
+                        if tl_c is None:
+                            timeline_stale = True
+                            break
+                        if vc_c is not None and tl_c.chapter_audio_dur_ms != vc_c.duration_ms:
+                            timeline_stale = True
+                            break
+                        if [b.beat_id for b in tl_c.beats] != [b.beat_id for b in sc_c.beats]:
+                            timeline_stale = True
+                            break
+                        ch_st = job_state.chapters.get(cid)
+                        if (
+                            ch_st is not None
+                            and cid not in dirty_non_target_set
+                            and ch_st.stage_status.get(StageName.S5_ALIGN) == ArtifactStatus.DIRTY
+                        ):
+                            timeline_stale = True
+                            break
+
                 # 5. Stage 5 Align: run if audio_hash changed, primitive_min_dur_ms changed, OR timeline missing/stale
-                need_align = audio_hash_changed or min_dur_changed or not (proj_dir / "05_timeline_compiled.json").is_file()
+                need_align = audio_hash_changed or min_dur_changed or timeline_stale
                 if min_dur_changed and not audio_hash_changed:
                     _invalidate_chapter_checkpoints(proj_dir, ch_target, clear_align=True)
+                cur_timeline = prev_timeline
                 if need_align:
                     t_s5 = time.monotonic()
                     rem_budget = (
@@ -1560,7 +1698,7 @@ def retake_chapter(
                         if max_cost_usd is not None
                         else None
                     )
-                    compile_timeline_file(
+                    cur_timeline = compile_timeline_file(
                         proj_dir / "02_script_compiled.json",
                         voice_manifest_path=proj_dir / "04_voice_manifest.json",
                         storyboard_compiled_path=proj_dir / "03_storyboard_compiled.json",
@@ -1575,17 +1713,56 @@ def retake_chapter(
                         cost_guard=cost_guard,
                         telemetry=telemetry,
                     )
+                    for cid in cur_sc_by_id:
+                        if cid not in dirty_non_target_set:
+                            c_ent = job_state.chapters.get(cid) or ChapterHashState(chapter_id=cid)
+                            c_ent.stage_status[StageName.S5_ALIGN] = ArtifactStatus.CLEAN
+                            job_state.chapters[cid] = c_ent
+                    _save_job_state(proj_dir, job_state)
                     executed_stages.append(StageName.S5_ALIGN.value)
                     telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s5) * 1000))
                 else:
                     skipped_stages.append(StageName.S5_ALIGN.value)
 
-                # 6. Stage 6a Render: run if visual_hash or audio_hash changed (or render manifest missing)
+                # Cross-stage staleness check for Stage 6a Render (across all committed chapters)
+                cur_tl_by_id = {c.chapter_id: c for c in cur_timeline.chapters} if cur_timeline is not None else {}
+                render_stale = (
+                    prev_render is None
+                    or prev_render.fps != fps
+                    or prev_render.scale != effective_scale
+                    or not (proj_dir / "06_render_manifest.json").is_file()
+                )
+                if not render_stale:
+                    for cid, sb_c in cur_sb_by_id.items():
+                        rm_c = prev_rm_by_id.get(cid)
+                        tl_c = cur_tl_by_id.get(cid)
+                        if rm_c is None or rm_c.visual_hash != sb_c.visual_hash:
+                            render_stale = True
+                            break
+                        if tl_c is not None:
+                            expected_frames = sum(b.frame_count for b in tl_c.beats)
+                            if rm_c.duration_ms != tl_c.chapter_slot_dur_ms or rm_c.frame_count != expected_frames:
+                                render_stale = True
+                                break
+                        vid_p = proj_dir / rm_c.video_path
+                        if not vid_p.is_file() or vid_p.is_symlink():
+                            render_stale = True
+                            break
+                        ch_st = job_state.chapters.get(cid)
+                        if (
+                            ch_st is not None
+                            and cid not in dirty_non_target_set
+                            and ch_st.stage_status.get(StageName.S6_EXPORT) == ArtifactStatus.DIRTY
+                        ):
+                            render_stale = True
+                            break
+
+                # 6. Stage 6a Render: run if visual_hash, audio_hash, duration, or render manifest stale
                 need_render = (
                     visual_hash_changed
                     or audio_hash_changed
                     or audio_dur_changed
-                    or not (proj_dir / "06_render_manifest.json").is_file()
+                    or render_stale
                 )
                 if need_render:
                     t_s6a = time.monotonic()
@@ -1690,6 +1867,8 @@ def retake_chapter(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
+    except (ValidationError, json.JSONDecodeError) as exc:
+        raise PipelineError("PIPELINE_ARTIFACT_INVALID", f"Invalid or corrupt JSON/schema artifact: {exc}") from exc
     except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 

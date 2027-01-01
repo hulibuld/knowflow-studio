@@ -763,5 +763,215 @@ class TestM17CliRetakeAndDemo(unittest.TestCase):
             self.assertEqual(rm_after["height"], 540)
             self.assertEqual(sha256_file(proj_sc / "renders" / "ch02.mp4"), ch02_mp4_before)
 
+
+    def test_14_round6_post_s4_desync_healing_and_corrupt_json(self) -> None:
+        from unittest import mock
+        from backend.cli.main import main as cli_main
+        from backend.providers.asr.base import AsrError
+        from backend.render.engine import RenderError
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. A3a: S4 commits new ch01 audio (5500ms) then S5 fails -> retry MUST self-heal S5 + S6a without re-running S4
+            proj_a = Path(td) / "a3a_heal"
+            run_demo(proj_a, hardsub=False, scale=0.5)
+            ch01_mp4_before = sha256_file(proj_a / "renders" / "ch01.mp4")
+            sc_md = proj_a / "02_script.md"
+            sc_md.write_text(
+                sc_md.read_text(encoding="utf-8").replace("晴朗的白天天空", "蔚蓝晴朗的白天天空"),
+                encoding="utf-8",
+            )
+            tts_5500 = _SpyTtsProvider(duration_s=5.5)
+            with mock.patch(
+                "backend.stages.orchestrator.compile_timeline_file",
+                side_effect=AsrError("ASR_TIMEOUT", "Simulated S5 failure"),
+            ):
+                with self.assertRaises(PipelineError) as err_ctx:
+                    retake_chapter(
+                        proj_a,
+                        chapter_id="ch01",
+                        aligner_provider="synthetic_dev",
+                        render_stack="stub_dev",
+                        encode_stub_mp4=True,
+                        hardsub=False,
+                        voice_provider_override=tts_5500,
+                    )
+            self.assertEqual(err_ctx.exception.code, "ASR_TIMEOUT")
+            self.assertEqual(tts_5500.called_chapters, ["ch01"])
+
+            res_retry = retake_chapter(
+                proj_a,
+                chapter_id="ch01",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                hardsub=False,
+                voice_provider_override=_FailIfCalledTtsProvider(),
+            )
+            self.assertTrue(res_retry.qa_passed)
+            self.assertIn("s4_voice", res_retry.skipped_stages)
+            self.assertIn("s5_align", res_retry.executed_stages)
+            self.assertIn("s6_render", res_retry.executed_stages)
+            self.assertNotEqual(sha256_file(proj_a / "renders" / "ch01.mp4"), ch01_mp4_before)
+            tl_a = json.loads((proj_a / "05_timeline_compiled.json").read_text(encoding="utf-8"))
+            ch01_tl = next(c for c in tl_a["chapters"] if c["chapter_id"] == "ch01")
+            self.assertEqual(ch01_tl["chapter_audio_dur_ms"], 5500)
+
+            # 2. A3b: S4 + S5 commit then S6a fails -> retry MUST skip S4/S5 and rebuild S6a
+            proj_b = Path(td) / "a3b_heal"
+            run_demo(proj_b, hardsub=False, scale=0.5)
+            ch01_mp4_b0 = sha256_file(proj_b / "renders" / "ch01.mp4")
+            sc_b = proj_b / "02_script.md"
+            sc_b.write_text(
+                sc_b.read_text(encoding="utf-8").replace("晴朗的白天天空", "高空蔚蓝的白天天空"),
+                encoding="utf-8",
+            )
+            with mock.patch(
+                "backend.stages.orchestrator.compile_render_file",
+                side_effect=RenderError("RENDER_CRASH", "Simulated S6a crash"),
+            ):
+                with self.assertRaises(PipelineError) as err_b:
+                    retake_chapter(
+                        proj_b,
+                        chapter_id="ch01",
+                        aligner_provider="synthetic_dev",
+                        render_stack="stub_dev",
+                        encode_stub_mp4=True,
+                        hardsub=False,
+                        voice_provider_override=_SpyTtsProvider(duration_s=5.8),
+                    )
+            self.assertEqual(err_b.exception.code, "RENDER_CRASH")
+            res_b = retake_chapter(
+                proj_b,
+                chapter_id="ch01",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                hardsub=False,
+                voice_provider_override=_FailIfCalledTtsProvider(),
+            )
+            self.assertTrue(res_b.qa_passed)
+            self.assertIn("s4_voice", res_b.skipped_stages)
+            self.assertIn("s5_align", res_b.skipped_stages)
+            self.assertIn("s6_render", res_b.executed_stages)
+            self.assertNotEqual(sha256_file(proj_b / "renders" / "ch01.mp4"), ch01_mp4_b0)
+
+            # 3. A3c_deep: S4 commits ch01 then S5 fails, then user runs retake --chapter ch02 -> ch01 MUST self-heal too
+            proj_c = Path(td) / "a3c_heal"
+            run_demo(proj_c, hardsub=False, scale=0.5)
+            sc_c = proj_c / "02_script.md"
+            sc_c.write_text(
+                sc_c.read_text(encoding="utf-8").replace("晴朗的白天天空", "深蓝晴朗的白天天空"),
+                encoding="utf-8",
+            )
+            with mock.patch(
+                "backend.stages.orchestrator.compile_timeline_file",
+                side_effect=AsrError("ASR_TIMEOUT", "Simulated S5 failure"),
+            ):
+                with self.assertRaises(PipelineError):
+                    retake_chapter(
+                        proj_c,
+                        chapter_id="ch01",
+                        aligner_provider="synthetic_dev",
+                        render_stack="stub_dev",
+                        encode_stub_mp4=True,
+                        hardsub=False,
+                        voice_provider_override=_SpyTtsProvider(duration_s=5.5),
+                    )
+            sb_c = proj_c / "03_storyboard.yaml"
+            sb_c.write_text(
+                sb_c.read_text(encoding="utf-8").replace("日落时的长路径", "日落长路径更新"),
+                encoding="utf-8",
+            )
+            res_c = retake_chapter(
+                proj_c,
+                chapter_id="ch02",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                hardsub=False,
+                voice_provider_override=_FailIfCalledTtsProvider(),
+            )
+            self.assertTrue(res_c.qa_passed)
+            tl_c = json.loads((proj_c / "05_timeline_compiled.json").read_text(encoding="utf-8"))
+            rm_c = json.loads((proj_c / "06_render_manifest.json").read_text(encoding="utf-8"))
+            ch01_tl_c = next(c for c in tl_c["chapters"] if c["chapter_id"] == "ch01")
+            ch01_rm_c = next(c for c in rm_c["chapters"] if c["chapter_id"] == "ch01")
+            self.assertEqual(ch01_tl_c["chapter_audio_dur_ms"], 5500)
+            self.assertEqual(ch01_rm_c["duration_ms"], ch01_tl_c["chapter_slot_dur_ms"])
+
+            # 4. B2-B5: Corrupt JSON artifacts emit structured --json PipelineError (never uncaught ValidationError)
+            for fname, bad_payload in [
+                ("02_script_compiled.json", "{not valid json"),
+                ("03_storyboard_compiled.json", '{"bad": true}'),
+                ("04_voice_manifest.json", "CORRUPT"),
+                ("05_timeline_compiled.json", "CORRUPT"),
+                ("06_render_manifest.json", "[]"),
+            ]:
+                proj_bad = Path(td) / f"bad_{fname.replace('.', '_')}"
+                run_demo(proj_bad, hardsub=False, scale=0.5)
+                (proj_bad / fname).write_text(bad_payload, encoding="utf-8")
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc = cli_main([
+                        "retake",
+                        "--chapter", "ch01",
+                        "--job-dir", str(proj_bad),
+                        "--no-hardsub",
+                        "--json",
+                    ])
+                self.assertEqual(rc, 1, f"Expected rc=1 for corrupt {fname}")
+                err_json = json.loads(buf.getvalue())
+                self.assertFalse(err_json["ok"])
+                self.assertEqual(err_json["error_code"], "PIPELINE_ARTIFACT_INVALID")
+
+
+            # 5. run --json with corrupt or symlinked compiled artifacts emits structured JSON error
+            for fname, from_st, bad_payload in [
+                ("02_script_compiled.json", "s3_storyboard", "{not valid json"),
+                ("06_render_manifest.json", "s6_export", '{"wrong": "schema"}'),
+            ]:
+                proj_run_bad = Path(td) / f"run_bad_{fname.replace('.', '_')}"
+                run_demo(proj_run_bad, hardsub=False, scale=0.5)
+                (proj_run_bad / fname).write_text(bad_payload, encoding="utf-8")
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc = cli_main([
+                        "run",
+                        "--job-dir", str(proj_run_bad),
+                        "--from-stage", from_st,
+                        "--until-stage", "s6_export",
+                        "--aligner-provider", "synthetic_dev",
+                        "--render-stack", "stub_dev",
+                        "--scale", "0.5",
+                        "--no-hardsub",
+                        "--json",
+                    ])
+                self.assertEqual(rc, 1)
+                err_json = json.loads(buf.getvalue())
+                self.assertFalse(err_json["ok"])
+                self.assertEqual(err_json["error_code"], "PIPELINE_ARTIFACT_INVALID")
+
+            # Symlinked compiled artifact in run --json MUST be rejected
+            proj_sym = Path(td) / "run_sym"
+            run_demo(proj_sym, hardsub=False, scale=0.5)
+            ext_f = Path(td) / "ext_render_manifest.json"
+            ext_f.write_text((proj_sym / "06_render_manifest.json").read_text(encoding="utf-8"), encoding="utf-8")
+            (proj_sym / "06_render_manifest.json").unlink()
+            (proj_sym / "06_render_manifest.json").symlink_to(ext_f)
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = cli_main([
+                    "run",
+                    "--job-dir", str(proj_sym),
+                    "--from-stage", "s6_export",
+                    "--until-stage", "s6_export",
+                    "--no-hardsub",
+                    "--json",
+                ])
+            self.assertEqual(rc, 1)
+            err_json = json.loads(buf.getvalue())
+            self.assertFalse(err_json["ok"])
+            self.assertEqual(err_json["error_code"], "PIPELINE_SYMLINK_FORBIDDEN")
+
 if __name__ == "__main__":
     unittest.main()
