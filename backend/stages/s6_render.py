@@ -227,6 +227,11 @@ def _resolve_media_asset(
     asset_sha = sha256_file(resolved)
     if entry is not None:
         expected_sha = str(entry.get("sha256") or "").strip().lower()
+        if prod and not expected_sha:
+            raise RenderStageError(
+                "RENDER_MEDIA_SHA256_MISSING",
+                f"media_stage asset {raw_id!r} is missing required sha256 in asset_manifest.json under --prod.",
+            )
         if expected_sha and asset_sha.lower() != expected_sha:
             raise RenderStageError(
                 "RENDER_MEDIA_SHA256_MISMATCH",

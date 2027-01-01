@@ -825,6 +825,11 @@ class TestM15RenderAndPrimitives(unittest.TestCase):
             assets.mkdir()
             png_p = assets / "hero.png"
             png_p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 32)
+            missing_sha_manifest = {"hero.png": {"asset_id": "hero.png", "license": "cc0", "sha256": ""}}
+            with self.assertRaises(RenderStageError) as ctx_missing_sha:
+                _resolve_media_asset("hero.png", project_dir=proj, asset_manifest=missing_sha_manifest, prod=True)
+            self.assertEqual(ctx_missing_sha.exception.code, "RENDER_MEDIA_SHA256_MISSING")
+
             bad_manifest = {"hero.png": {"asset_id": "hero.png", "license": "cc0", "sha256": "0" * 64}}
             with self.assertRaises(RenderStageError) as ctx_sha:
                 _resolve_media_asset("hero.png", project_dir=proj, asset_manifest=bad_manifest, prod=True)
