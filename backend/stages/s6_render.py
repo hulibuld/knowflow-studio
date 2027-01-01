@@ -31,6 +31,7 @@ from backend.render import (
     compute_scaled_canvas,
     compute_scaled_safe_zone_height_px,
 )
+from backend.schemas.common import ALLOWED_PROD_LICENSES
 from backend.schemas.render import (
     BeatRenderRecordSchema,
     ChapterRenderArtifactSchema,
@@ -145,13 +146,30 @@ def _load_asset_manifest(project_dir: Path, *, prod: bool = False) -> Dict[str, 
             )
         return {}
     items = raw.get("assets")
-    if isinstance(items, list):
-        return {
-            str(it["asset_id"]): it
-            for it in items
-            if isinstance(it, dict) and isinstance(it.get("asset_id"), str)
-        }
-    return {}
+    if not isinstance(items, list):
+        if prod:
+            raise RenderStageError(
+                "RENDER_MEDIA_MANIFEST_INVALID",
+                "asset_manifest.json 'assets' must be a JSON list under --prod.",
+            )
+        return {}
+    result: Dict[str, Dict[str, Any]] = {}
+    for idx, it in enumerate(items):
+        if not isinstance(it, dict) or not isinstance(it.get("asset_id"), str) or not it["asset_id"].strip():
+            if prod:
+                raise RenderStageError(
+                    "RENDER_MEDIA_MANIFEST_INVALID",
+                    f"asset_manifest.json assets[{idx}] must be an object with non-empty string asset_id under --prod.",
+                )
+            continue
+        aid = it["asset_id"].strip()
+        if prod and aid in result:
+            raise RenderStageError(
+                "RENDER_MEDIA_MANIFEST_INVALID",
+                f"Duplicate asset_id {aid!r} in asset_manifest.json under --prod.",
+            )
+        result[aid] = it
+    return result
 
 
 def _resolve_media_asset(
@@ -179,13 +197,21 @@ def _resolve_media_asset(
             )
     else:
         lic = str(entry.get("license") or "").strip().lower()
-        if prod and (not lic or lic == "unknown"):
+        if prod and lic not in ALLOWED_PROD_LICENSES:
             raise RenderStageError(
                 "RENDER_MEDIA_LICENSE_BLOCKED",
-                f"media_stage asset {raw_id!r} has unknown/missing license under --prod.",
+                f"media_stage asset {raw_id!r} has disallowed license {lic!r} under --prod (allowed: {sorted(ALLOWED_PROD_LICENSES)}).",
             )
-        if isinstance(entry.get("path"), str) and entry["path"].strip():
-            rel_str = entry["path"].strip()
+        has_path_key = ("path" in entry) or ("local_path" in entry)
+        raw_path = entry.get("path") if "path" in entry else entry.get("local_path")
+        if has_path_key and (not isinstance(raw_path, str) or not raw_path.strip()):
+            if prod:
+                raise RenderStageError(
+                    "RENDER_MEDIA_MANIFEST_INVALID",
+                    f"media_stage asset {raw_id!r} has empty/invalid path in asset_manifest.json under --prod.",
+                )
+        elif isinstance(raw_path, str) and raw_path.strip():
+            rel_str = raw_path.strip()
             if "://" in rel_str or Path(rel_str).is_absolute():
                 raise RenderStageError(
                     "RENDER_MEDIA_ASSET_INVALID",

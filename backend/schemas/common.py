@@ -46,6 +46,9 @@ class AssetLicenseType(str, Enum):
     UNKNOWN = "unknown"
 
 
+ALLOWED_PROD_LICENSES = frozenset(e.value for e in AssetLicenseType if e != AssetLicenseType.UNKNOWN)
+
+
 class VoiceConsentRecord(BaseModel):
     """Structured voice cloning consent audit record (`--confirm-voice-consent`)."""
 

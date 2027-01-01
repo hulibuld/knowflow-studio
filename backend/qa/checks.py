@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from backend.core.lock import ProcessTreeGuard
 from backend.core.storage import sha256_file
+from backend.schemas.common import ALLOWED_PROD_LICENSES
 from backend.schemas.export import (
     LoudnormMeasurementSchema,
     QACheckResultSchema,
@@ -310,6 +311,59 @@ def detect_black_and_silence(
     return blacks, silences
 
 
+def detect_audio_silence(
+    audio_path: Path,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    silence_min_sec: float = SILENCE_MAX_SEC,
+    media_dur_s: Optional[float] = None,
+) -> List[Dict[str, float]]:
+    """Run FFmpeg silencedetect on a pure-speech WAV track (before BGM/SFX) with EOF flush."""
+    cmd = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        str(audio_path),
+        "-vn",
+        "-af",
+        f"silencedetect=n=-60dB:d={silence_min_sec:.2f}",
+        "-f",
+        "null",
+        os.devnull,
+    ]
+    rc, _, stderr = _run_guarded_cmd(cmd, timeout=120.0)
+    if rc != 0:
+        raise QAProbeError("QA_DETECT_FAILED", f"speech silencedetect failed: {stderr.strip()[:300]}")
+
+    silences: List[Dict[str, float]] = []
+    pending_start: Optional[float] = None
+    for line in stderr.splitlines():
+        ms = _SILENCE_START_RE.search(line)
+        if ms:
+            pending_start = max(0.0, float(ms.group("start")))
+        me = _SILENCE_END_RE.search(line)
+        if me:
+            end_s = float(me.group("end"))
+            dur_s = float(me.group("dur"))
+            start_s = pending_start if pending_start is not None else max(0.0, end_s - dur_s)
+            silences.append({"start_s": start_s, "end_s": end_s, "duration_s": dur_s})
+            pending_start = None
+    if pending_start is not None:
+        end_s = media_dur_s if (media_dur_s is not None and media_dur_s >= pending_start) else None
+        if end_s is None:
+            try:
+                p_info = probe_media_file(audio_path)
+                end_s = _safe_float_or_none((p_info.get("format") or {}).get("duration"))
+            except Exception:
+                end_s = None
+        if end_s is not None and end_s >= pending_start:
+            dur_s = max(0.0, end_s - pending_start)
+            if dur_s >= silence_min_sec - 1e-6:
+                silences.append({"start_s": pending_start, "end_s": end_s, "duration_s": dur_s})
+    return silences
+
+
 def detect_freeze_intervals(
     mp4_path: Path,
     *,
@@ -434,6 +488,19 @@ def _check_1_av_sync_and_encoding(
     if not is_cfr:
         reasons.append(f"non-CFR or fps mismatch (r={r_fps}, avg={avg_fps}, expected={expected_fps})")
 
+    audio_sample_rate_hz: Optional[int] = None
+    if a_stream is not None:
+        sr_raw = a_stream.get("sample_rate")
+        if isinstance(sr_raw, bool) or sr_raw is None:
+            audio_sample_rate_hz = None
+        else:
+            try:
+                audio_sample_rate_hz = int(sr_raw)
+            except (TypeError, ValueError):
+                audio_sample_rate_hz = None
+        if audio_sample_rate_hz != 48000:
+            reasons.append(f"audio sample_rate={sr_raw!r} != 48000Hz")
+
     faststart_ok = check_mp4_faststart(mp4_path)
     if not faststart_ok:
         reasons.append("moov atom not before mdat (+faststart missing)")
@@ -459,6 +526,7 @@ def _check_1_av_sync_and_encoding(
             "r_fps": round(r_fps, 4) if r_fps is not None else None,
             "avg_fps": round(avg_fps, 4) if avg_fps is not None else None,
             "cfr": is_cfr,
+            "audio_sample_rate_hz": audio_sample_rate_hz,
             "faststart": faststart_ok,
         },
     )
@@ -513,14 +581,24 @@ def _check_2_master_loudness(
 def _check_3_black_and_silence(
     blacks: Sequence[Dict[str, float]],
     silences: Sequence[Dict[str, float]],
+    *,
+    speech_silences: Sequence[Dict[str, float]] = (),
+    silent_chapters: Sequence[str] = (),
 ) -> QACheckResultSchema:
     bad_blacks = [b for b in blacks if b["duration_s"] > BLACK_FRAME_MAX_SEC]
     bad_silences = [s for s in silences if s["duration_s"] > SILENCE_MAX_SEC]
+    bad_speech_silences = [s for s in speech_silences if s["duration_s"] > SILENCE_MAX_SEC]
     reasons: List[str] = []
     if bad_blacks:
         reasons.append(f"{len(bad_blacks)} black interval(s) > {int(BLACK_FRAME_MAX_SEC * 1000)}ms")
     if bad_silences:
         reasons.append(f"{len(bad_silences)} silence interval(s) > {SILENCE_MAX_SEC:.1f}s")
+    if bad_speech_silences:
+        reasons.append(
+            f"{len(bad_speech_silences)} pre-BGM speech silence interval(s) > {SILENCE_MAX_SEC:.1f}s"
+        )
+    if silent_chapters:
+        reasons.append(f"silent speech chapter(s) detected: {list(silent_chapters)}")
 
     status = "PASS" if not reasons else "FAIL"
     return QACheckResultSchema(
@@ -534,6 +612,8 @@ def _check_3_black_and_silence(
         metrics={
             "black_intervals": list(bad_blacks),
             "silence_intervals": list(bad_silences),
+            "speech_silence_intervals": list(bad_speech_silences),
+            "silent_chapters": list(silent_chapters),
         },
     )
 
@@ -672,8 +752,8 @@ def _check_6_dual_disclosure_and_license(
     missing_sha_assets: List[str] = []
     for aid, entry in asset_manifest.items():
         lic = str(entry.get("license") or "").strip().lower()
-        if not lic or lic == "unknown":
-            unknown_assets.append(aid)
+        if lic not in ALLOWED_PROD_LICENSES:
+            unknown_assets.append(f"{aid}({lic or '<missing>'})")
         if prod and not str(entry.get("sha256") or "").strip():
             missing_sha_assets.append(aid)
 
@@ -732,6 +812,9 @@ def run_six_item_qa(
     asset_manifest: Dict[str, Dict[str, Any]],
     prod: bool,
     mix_loudnorm: Optional[LoudnormMeasurementSchema] = None,
+    speech_only_wav: Optional[Path] = None,
+    silent_chapters: Sequence[str] = (),
+    reported_video_path: Optional[str] = None,
     ffmpeg_bin: str = "ffmpeg",
     ffprobe_bin: str = "ffprobe",
 ) -> Tuple[QAReportArtifact, Dict[str, Any], LoudnormMeasurementSchema]:
@@ -742,6 +825,11 @@ def run_six_item_qa(
     blacks, silences = detect_black_and_silence(
         final_mp4_path, ffmpeg_bin=ffmpeg_bin, media_dur_s=fmt_dur_s
     )
+    speech_silences: List[Dict[str, float]] = []
+    if speech_only_wav is not None and speech_only_wav.is_file():
+        speech_silences = detect_audio_silence(
+            speech_only_wav, ffmpeg_bin=ffmpeg_bin, media_dur_s=fmt_dur_s
+        )
     freezes = detect_freeze_intervals(
         final_mp4_path, ffmpeg_bin=ffmpeg_bin, video_dur_s=fmt_dur_s
     )
@@ -754,7 +842,12 @@ def run_six_item_qa(
             expected_total_dur_ms=sum(c.chapter_slot_dur_ms for c in timeline_artifact.chapters),
         ),
         _check_2_master_loudness(measured_ln, mix_loudnorm=mix_loudnorm),
-        _check_3_black_and_silence(blacks, silences),
+        _check_3_black_and_silence(
+            blacks,
+            silences,
+            speech_silences=speech_silences,
+            silent_chapters=silent_chapters,
+        ),
         _check_4_layout_overflow_and_collision(render_manifest),
         _check_5_whitelist_aware_freeze(
             freezes,
@@ -772,10 +865,13 @@ def run_six_item_qa(
     warnings = [f"QA#{c.check_id} ({c.name}): {c.summary}" for c in checks if c.status == "WARN"]
     passed = all(c.status != "FAIL" for c in checks)
 
-    try:
-        rel_video = final_mp4_path.relative_to(project_dir).as_posix()
-    except ValueError:
-        rel_video = final_mp4_path.name
+    if reported_video_path is not None:
+        rel_video = reported_video_path
+    else:
+        try:
+            rel_video = final_mp4_path.relative_to(project_dir).as_posix()
+        except ValueError:
+            rel_video = final_mp4_path.name
 
     report = QAReportArtifact(
         job_id=render_manifest.job_id,

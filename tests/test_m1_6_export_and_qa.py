@@ -455,6 +455,17 @@ class TestM16ExportAndQA(unittest.TestCase):
             sfx_wav = proj / "sfx_pop.wav"
             _write_tone_wav(bgm_wav, duration_s=1.5, freq_hz=220.0, amplitude=0.3)
             _write_tone_wav(sfx_wav, duration_s=0.3, freq_hz=880.0, amplitude=0.8)
+            (proj / "asset_manifest.json").write_text(
+                json.dumps(
+                    {
+                        "assets": [
+                            {"asset_id": "bgm_cc0", "path": "bgm_cc0.wav", "license": "cc0", "sha256": sha256_file(bgm_wav)},
+                            {"asset_id": "sfx_pop", "path": "sfx_pop.wav", "license": "cc0", "sha256": sha256_file(sfx_wav)},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
 
             manifest, qa = export_final_file(
                 rm_p,
@@ -775,6 +786,214 @@ class TestM16ExportAndQA(unittest.TestCase):
                 prod=True,
             )
             self.assertEqual(c6.status, "FAIL")
+
+
+
+    def test_11_bgm_silent_speech_allowlist_and_p2_hardening(self) -> None:
+        """Verify BGM cannot mask silent speech, --prod license allowlist, 48kHz QA#1, fps preflight, and atomic sidecars."""
+        from backend.qa.checks import _check_1_av_sync_and_encoding
+
+        # 1. Single-chapter silent TTS + BGM under --prod -> QA#3 MUST FAIL (BGM cannot mask silent speech)
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            bgm_wav = proj / "bgm.wav"
+            _write_tone_wav(bgm_wav, duration_s=5.0, freq_hz=220.0, amplitude=0.15)
+            (proj / "asset_manifest.json").write_text(
+                json.dumps({"assets": [{"asset_id": "bgm_cc0", "path": "bgm.wav", "license": "cc0", "sha256": sha256_file(bgm_wav)}]}),
+                encoding="utf-8",
+            )
+            ch02_wav = proj / "audio" / "ch02.wav"
+            _write_silent_wav(ch02_wav, duration_s=2.0)
+            vc_data = json.loads(vc_p.read_text(encoding="utf-8"))
+            vc_data["chapters"][1]["wav_sha256"] = sha256_file(ch02_wav)
+            vc_p.write_text(json.dumps(vc_data), encoding="utf-8")
+
+            with self.assertRaises(ExportStageError) as ctx_bgm1:
+                export_final_file(
+                    rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p,
+                    hardsub=False, prod=True, bgm_path=bgm_wav, bgm_gain_db=-18.0, fail_on_qa=True,
+                )
+            self.assertEqual(ctx_bgm1.exception.code, "EXPORT_QA_FAILED")
+            qa_data = json.loads((proj / "qa_report.json").read_text(encoding="utf-8"))
+            c3 = next(c for c in qa_data["checks"] if c["check_id"] == 3)
+            self.assertEqual(c3["status"], "FAIL")
+
+        # 2. All-silent TTS + BGM under --prod -> QA#3 MUST FAIL
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, silent_audio=True, prod_compatible=True)
+            bgm_wav = proj / "bgm.wav"
+            _write_tone_wav(bgm_wav, duration_s=5.0, freq_hz=220.0, amplitude=0.15)
+            (proj / "asset_manifest.json").write_text(
+                json.dumps({"assets": [{"asset_id": "bgm_cc0", "path": "bgm.wav", "license": "cc0", "sha256": sha256_file(bgm_wav)}]}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ExportStageError) as ctx_bgm2:
+                export_final_file(
+                    rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p,
+                    hardsub=False, prod=True, bgm_path=bgm_wav, bgm_gain_db=-18.0, fail_on_qa=True,
+                )
+            self.assertEqual(ctx_bgm2.exception.code, "EXPORT_QA_FAILED")
+
+        # 3. --prod license allowlist rejects all_rights_reserved and cc-by-nc
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            for bad_lic in ("all_rights_reserved", "cc-by-nc", "proprietary"):
+                (proj / "asset_manifest.json").write_text(
+                    json.dumps({"assets": [{"asset_id": "a1", "license": bad_lic, "sha256": "a" * 64}]}),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ExportStageError) as ctx_lic:
+                    export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+                self.assertEqual(ctx_lic.exception.code, "EXPORT_LICENSE_BLOCKED")
+            # QA#6 directly also rejects all_rights_reserved
+            rm_obj = RenderManifestArtifact.model_validate_json(rm_p.read_text(encoding="utf-8"))
+            c6 = _check_6_dual_disclosure_and_license(
+                {"format": {"tags": {"comment": "AI-Assisted Video | Generated by KnowFlow Studio"}}},
+                render_manifest=rm_obj,
+                asset_manifest={"a1": {"license": "all_rights_reserved", "sha256": "a" * 64}},
+                prod=True,
+            )
+            self.assertEqual(c6.status, "FAIL")
+
+        # 4. QA#1 rejects non-48000 Hz audio sample_rate
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            mp4_p = proj / "renders" / "ch01.mp4"
+            probe_22k = {
+                "streams": [
+                    {"codec_type": "video", "duration": "4.500", "pix_fmt": "yuv420p", "r_frame_rate": "30/1", "avg_frame_rate": "30/1"},
+                    {"codec_type": "audio", "duration": "4.500", "sample_rate": "22050"},
+                ],
+                "format": {"duration": "4.500"},
+            }
+            c1 = _check_1_av_sync_and_encoding(probe_22k, mp4_path=mp4_p, expected_fps=30, expected_total_dur_ms=4500)
+            self.assertEqual(c1.status, "FAIL")
+            self.assertIn("48000", c1.summary)
+
+        # 5. Preflight rejects timeline.fps != render_manifest.fps
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            tl_data = json.loads(tl_p.read_text(encoding="utf-8"))
+            tl_data["fps"] = 24
+            tl_data["chapters"][0]["fps"] = 24
+            tl_data["chapters"][0]["breathing_tail_frames"] = 12
+            tl_data["chapters"][0]["beats"][0]["end_frame"] = 60
+            tl_data["chapters"][0]["beats"][0]["frame_count"] = 60
+            tl_data["chapters"][0]["beats"][0]["breathing_tail_frames"] = 12
+            tl_data["chapters"][1]["fps"] = 24
+            tl_data["chapters"][1]["beats"][0]["end_frame"] = 48
+            tl_data["chapters"][1]["beats"][0]["frame_count"] = 48
+            tl_p.write_text(json.dumps(tl_data), encoding="utf-8")
+            with self.assertRaises(ExportStageError) as ctx_fps:
+                export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+            self.assertEqual(ctx_fps.exception.code, "EXPORT_FPS_MISMATCH")
+
+        # 6. Mux failure leaves ZERO residual captions.ass / captions.srt in project_dir
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            with mock.patch("backend.stages.s6_edit_qa_export._compose_final_mp4", side_effect=ExportStageError("EXPORT_MUX_FAILED", "simulated mux crash")):
+                with self.assertRaises(ExportStageError) as ctx_mux:
+                    export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+                self.assertEqual(ctx_mux.exception.code, "EXPORT_MUX_FAILED")
+            self.assertFalse((proj / "captions.ass").exists())
+            self.assertFalse((proj / "captions.srt").exists())
+            self.assertFalse((proj / "final.mp4").exists())
+
+
+
+    def test_12_round7_duplicate_id_pathless_and_fail_on_qa_atomicity(self) -> None:
+        from backend.stages.s6_render import RenderStageError, _load_asset_manifest, _resolve_media_asset
+        from backend.stages.s6_edit_qa_export import _load_asset_manifest_checked
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            _make_two_chapter_export_project(proj, prod_compatible=True)
+
+            # 1. Duplicate asset_id shadowing blocked under --prod in both Stage 6a and Stage 6b
+            dup_manifest = proj / "asset_manifest.json"
+            dup_manifest.write_text(
+                json.dumps(
+                    {
+                        "assets": [
+                            {"asset_id": "dup_1", "kind": "image", "path": "assets/a.png", "license": "all_rights_reserved", "sha256": "a" * 64},
+                            {"asset_id": "dup_1", "kind": "image", "path": "assets/a.png", "license": "cc0", "sha256": "a" * 64},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RenderStageError) as r_ctx:
+                _load_asset_manifest(proj, prod=True)
+            self.assertEqual(r_ctx.exception.code, "RENDER_MEDIA_MANIFEST_INVALID")
+
+            with self.assertRaises(ExportStageError) as e_ctx:
+                _load_asset_manifest_checked(proj, prod=True)
+            self.assertEqual(e_ctx.exception.code, "EXPORT_ASSET_MANIFEST_INVALID")
+
+            # 2. Empty path="" in Stage 6a _resolve_media_asset blocked under --prod
+            assets_dir = proj / "assets"
+            assets_dir.mkdir(exist_ok=True)
+            (assets_dir / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+            with self.assertRaises(RenderStageError) as r2_ctx:
+                _resolve_media_asset(
+                    "pic.png",
+                    project_dir=proj,
+                    asset_manifest={"pic.png": {"asset_id": "pic.png", "path": "", "license": "cc0", "sha256": "a" * 64}},
+                    prod=True,
+                )
+            self.assertEqual(r2_ctx.exception.code, "RENDER_MEDIA_MANIFEST_INVALID")
+
+            # 3. Pathless manifest entry cannot authorize external BGM under --prod
+            ext_bgm = Path(td) / "ext_bgm.wav"
+            _write_tone_wav(ext_bgm, duration_s=2.0, freq_hz=220.0)
+            ext_sha = sha256_file(ext_bgm)
+            dup_manifest.write_text(
+                json.dumps(
+                    {
+                        "assets": [
+                            {"asset_id": "ghost_bgm", "kind": "bgm", "license": "cc0", "sha256": ext_sha},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ExportStageError) as bgm_ctx:
+                export_final_file(
+                    proj / "06_render_manifest.json",
+                    hardsub=False,
+                    prod=True,
+                    bgm_path=ext_bgm,
+                    fail_on_qa=True,
+                )
+            self.assertEqual(bgm_ctx.exception.code, "EXPORT_AUDIO_LICENSE_UNVERIFIED")
+
+            # 4. fail_on_qa=True leaves NO final.mp4 / captions.ass / captions.srt / 06_export_manifest.json
+            dup_manifest.unlink()
+            ch2_wav = proj / "audio" / "ch02.wav"
+            _write_silent_wav(ch2_wav, duration_s=2.0)
+            vm_path = proj / "04_voice_manifest.json"
+            vm = json.loads(vm_path.read_text(encoding="utf-8"))
+            vm["chapters"][1]["wav_sha256"] = sha256_file(ch2_wav)
+            vm_path.write_text(json.dumps(vm, indent=2), encoding="utf-8")
+            with self.assertRaises(ExportStageError) as qa_ctx:
+                export_final_file(
+                    proj / "06_render_manifest.json",
+                    hardsub=False,
+                    prod=False,
+                    fail_on_qa=True,
+                )
+            self.assertEqual(qa_ctx.exception.code, "EXPORT_QA_FAILED")
+            self.assertFalse((proj / "final.mp4").exists())
+            self.assertFalse((proj / "captions.ass").exists())
+            self.assertFalse((proj / "captions.srt").exists())
+            self.assertFalse((proj / "06_export_manifest.json").exists())
+            self.assertTrue((proj / "qa_report.json").exists())
 
 
 if __name__ == "__main__":

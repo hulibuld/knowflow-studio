@@ -71,7 +71,7 @@ def _make_six_primitive_project(root: Path, *, degraded_ch02: bool = False) -> T
         json.dumps(
             {
                 "assets": [
-                    {"asset_id": "diagram.png", "path": "assets/diagram.png", "license": "CC0-1.0"}
+                    {"asset_id": "diagram.png", "path": "assets/diagram.png", "license": "cc0"}
                 ]
             },
             ensure_ascii=False,
