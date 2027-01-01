@@ -140,7 +140,9 @@ def _parse_flat_yaml_mapping(text: str, *, source_name: str = "<yaml>") -> Dict[
         return loaded
     except ImportError:
         out: Dict[str, Any] = {}
-        for raw_line in text.splitlines():
+        for raw_line in re.split(r"\r?\n", text):
+            if raw_line[:1] in (" ", "\t"):
+                continue
             line = raw_line.strip()
             if not line or line.startswith("#") or ":" not in line:
                 continue

@@ -1,32 +1,67 @@
-"""KnowFlow Studio M2: Platform-agnostic reference analysis (`knowflow ref`).
+"""Platform-agnostic reference analysis (`knowflow ref`) package."""
 
-MIT repository boundary: defines only neutral local-file import manifests
-(`import_manifest.json`) and local/API analysis pipelines. Contains ZERO
-platform scraper, cookie extraction, or anti-bot bypass logic.
-"""
-
-from backend.ref.manifest import (
+from .analyze_account import (
+    MAX_ACCOUNT_TRANSCRIPTS,
+    AccountAnalysisResult,
+    RefAnalysisError,
+    analyze_account_transcripts,
+    classify_opening_hook,
+    count_data_citations,
+    parse_transcript_text,
+)
+from .analyze_video import (
+    VideoAnalysisResult,
+    analyze_video_file,
+    build_video_structural_breakdown,
+    extract_audio_track,
+    format_srt_timestamp,
+    render_transcript_srt,
+)
+from .manifest import (
+    AUDIO_EXTENSIONS,
     DEFAULT_USER_RIGHTS_NOTICE,
+    TRANSCRIPT_EXTENSIONS,
+    VIDEO_EXTENSIONS,
     ImportItemKind,
     ImportItemStatus,
     LocalImportItem,
     LocalImportManifest,
     ManifestScanResult,
     RefManifestError,
+    classify_media_kind,
     load_import_manifest,
+    make_deterministic_item_id,
     mark_item_status,
     scan_and_update_manifest,
 )
 
 __all__ = [
+    "AUDIO_EXTENSIONS",
+    "AccountAnalysisResult",
     "DEFAULT_USER_RIGHTS_NOTICE",
     "ImportItemKind",
     "ImportItemStatus",
     "LocalImportItem",
     "LocalImportManifest",
+    "MAX_ACCOUNT_TRANSCRIPTS",
     "ManifestScanResult",
+    "RefAnalysisError",
     "RefManifestError",
+    "TRANSCRIPT_EXTENSIONS",
+    "VIDEO_EXTENSIONS",
+    "VideoAnalysisResult",
+    "analyze_account_transcripts",
+    "analyze_video_file",
+    "build_video_structural_breakdown",
+    "classify_media_kind",
+    "classify_opening_hook",
+    "count_data_citations",
+    "extract_audio_track",
+    "format_srt_timestamp",
     "load_import_manifest",
+    "make_deterministic_item_id",
     "mark_item_status",
+    "parse_transcript_text",
+    "render_transcript_srt",
     "scan_and_update_manifest",
 ]
