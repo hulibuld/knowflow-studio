@@ -31,9 +31,11 @@ from backend.core.lock import ProcessTreeGuard
 from backend.core.storage import atomic_write_json, atomic_write_text, sha256_file
 from backend.core.telemetry import TelemetryRecorder
 from backend.qa.checks import (
+    EXPECTED_DUR_MAX_DIFF_MS,
     _safe_float_or_none,
     measure_audio_loudnorm,
     parse_loudnorm_json_from_stderr,
+    probe_media_file,
     run_six_item_qa,
 )
 from backend.schemas.export import (
@@ -244,7 +246,7 @@ def _validate_external_audio_path(path: Path, *, label: str) -> Path:
 
 def _mix_master_audio(
     *,
-    chapter_wavs: Sequence[Tuple[Path, int]],
+    chapter_wavs: Sequence[Tuple[Any, ...]],
     master_wav_out: Path,
     work_dir: Path,
     bgm_path: Optional[Path] = None,
@@ -252,16 +254,23 @@ def _mix_master_audio(
     sfx_events: Sequence[SfxEvent] = (),
     ffmpeg_bin: str = "ffmpeg",
 ) -> Tuple[LoudnormMeasurementSchema, List[str]]:
-    """Build zero-overlap `fltp` master audio + optional BGM/SFX + two-pass loudnorm with `-inf` guard."""
+    """Build zero-overlap `fltp` master audio + tail-only Room Tone + optional BGM/SFX + two-pass loudnorm."""
     warnings: List[str] = []
-    n_ch = len(chapter_wavs)
-    total_dur_ms = sum(dur_ms for _, dur_ms in chapter_wavs)
+    norm_chapters: List[Tuple[Path, int, int]] = []
+    for item in chapter_wavs:
+        if len(item) == 3:
+            norm_chapters.append((Path(item[0]), int(item[1]), int(item[2])))
+        else:
+            norm_chapters.append((Path(item[0]), int(item[1]), int(item[1])))
+
+    n_ch = len(norm_chapters)
+    total_dur_ms = sum(slot_ms for _, _, slot_ms in norm_chapters)
     total_dur_s = total_dur_ms / 1000.0
 
-    # Step 1: Assemble per-chapter Room-Tone padded + zero-overlap 7.5ms micro-faded speech master
+    # Step 1: Assemble per-chapter tail-only Room-Tone + zero-overlap 7.5ms micro-faded speech master
     pre_norm_wav = work_dir / "master_prenorm.wav"
     cmd: List[str] = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
-    for wav_p, _ in chapter_wavs:
+    for wav_p, _, _ in norm_chapters:
         cmd.extend(["-i", str(wav_p)])
 
     bgm_input_idx: Optional[int] = None
@@ -273,22 +282,30 @@ def _mix_master_audio(
     for ev in sfx_events:
         cmd.extend(["-i", str(ev.path)])
 
-    # Check raw chapter speech loudness BEFORE injecting Room Tone so 100% silent TTS
-    # cannot be masked by -55 dBFS Room Tone and amplified by +50 dB in two-pass loudnorm.
+    # Check raw chapter speech loudness PER CHAPTER before injecting Room Tone:
+    # 1) Any silent chapter gets ZERO Room Tone (broken single-chapter TTS is never masked).
+    # 2) Active chapters get -55 dBFS Room Tone ONLY in their breathing tail [audio_dur_ms, slot_dur_ms],
+    #    never overlaid on the speech main body (internal >1.5s silence holes remain detectable by QA#3).
     chapter_has_speech: List[bool] = []
-    for wav_p, _ in chapter_wavs:
+    for idx, (wav_p, _, _) in enumerate(norm_chapters):
         ch_ln = measure_audio_loudnorm(wav_p, ffmpeg_bin=ffmpeg_bin)
-        chapter_has_speech.append(
+        has_sp = (
             ch_ln.normalization_type != "silent_bypass"
             and ch_ln.input_i is not None
             and ch_ln.input_i >= -70.0
         )
-    all_speech_silent = not any(chapter_has_speech)
+        chapter_has_speech.append(has_sp)
+        if not has_sp:
+            warnings.append(
+                f"EXPORT_SILENT_CHAPTER_DETECTED: chapter index {idx} ({wav_p.name}) is silent (<-70 LUFS / -inf)."
+            )
 
     fc_parts: List[str] = []
     ch_labels: List[str] = []
-    for i, (_, slot_ms) in enumerate(chapter_wavs):
+    for i, (_, audio_dur_ms, slot_ms) in enumerate(norm_chapters):
         slot_s = slot_ms / 1000.0
+        tail_start_ms = min(slot_ms, max(0, audio_dur_ms))
+        tail_dur_s = max(0.0, (slot_ms - tail_start_ms) / 1000.0)
         fc_parts.append(
             f"[{i}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
             f"apad=whole_dur={slot_s:.6f},atrim=0:{slot_s:.6f},asetpts=PTS-STARTPTS[sp{i}]"
@@ -300,17 +317,17 @@ def _mix_master_audio(
             st_out = max(0.0, slot_s - MICRO_FADE_SEC)
             fades.append(f"afade=t=out:st={st_out:.6f}:d={MICRO_FADE_SEC:.4f}")
         fade_chain = ("," + ",".join(fades)) if fades else ""
-        if all_speech_silent:
-            # Keep silent track strictly silent so loudnorm silence bypass & QA#2/#3 catch broken TTS
+        if (not chapter_has_speech[i]) or (tail_dur_s <= 0.005):
             if fade_chain:
                 fc_parts.append(f"[sp{i}]{fade_chain.lstrip(',')}[ch{i}]")
             else:
                 fc_parts.append(f"[sp{i}]anull[ch{i}]")
         else:
-            # Pad active speech with -55 dBFS pink-noise Room Tone to exact slot_s
             fc_parts.append(
-                f"anoisesrc=color=pink:amplitude={ROOM_TONE_AMPLITUDE}:sample_rate=48000:duration={slot_s:.6f},"
-                f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[rt{i}]"
+                f"anoisesrc=color=pink:amplitude={ROOM_TONE_AMPLITUDE}:sample_rate=48000:duration={tail_dur_s:.6f},"
+                f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                f"adelay={tail_start_ms}|{tail_start_ms},"
+                f"apad=whole_dur={slot_s:.6f},atrim=0:{slot_s:.6f},asetpts=PTS-STARTPTS[rt{i}]"
             )
             fc_parts.append(
                 f"[sp{i}][rt{i}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0"
@@ -630,6 +647,24 @@ def export_final_stage(
 
     asset_manifest = _load_asset_manifest_checked(proj_dir, prod=prod)
     if prod:
+        media_stage_beats = [
+            (ch.chapter_id, b.beat_id, b.media_asset_id)
+            for ch in render_manifest.chapters
+            for b in ch.beats
+            if b.primitive == "media_stage"
+        ]
+        if media_stage_beats and not asset_manifest:
+            raise ExportStageError(
+                "EXPORT_ASSET_MANIFEST_REQUIRED",
+                f"RenderManifest contains {len(media_stage_beats)} media_stage beat(s) under --prod, "
+                "but asset_manifest.json is missing or empty.",
+            )
+        for ch_id, b_id, aid in media_stage_beats:
+            if not aid or not str(aid).strip() or str(aid) not in asset_manifest:
+                raise ExportStageError(
+                    "EXPORT_ASSET_MANIFEST_REQUIRED",
+                    f"media_stage beat {ch_id}/{b_id} references missing/unregistered asset_id={aid!r} under --prod.",
+                )
         for aid, entry in asset_manifest.items():
             lic = str(entry.get("license") or "").strip().lower()
             if not lic or lic == "unknown":
@@ -637,18 +672,39 @@ def export_final_stage(
                     "EXPORT_LICENSE_BLOCKED",
                     f"Asset {aid!r} has unknown/missing license in asset_manifest.json under --prod.",
                 )
-            if not str(entry.get("sha256") or "").strip():
+            expected_sha = str(entry.get("sha256") or "").strip().lower()
+            if not expected_sha:
                 raise ExportStageError(
                     "EXPORT_ASSET_SHA256_MISSING",
                     f"Asset {aid!r} is missing required sha256 in asset_manifest.json under --prod.",
                 )
+            rel_asset_path = entry.get("path") or entry.get("local_path")
+            if isinstance(rel_asset_path, str) and rel_asset_path.strip():
+                asset_p = _check_safe_project_path(
+                    proj_dir / rel_asset_path,
+                    project_dir=proj_dir,
+                    error_code="EXPORT_INPUT_SYMLINK",
+                    label=f"asset {aid}",
+                )
+                if not asset_p.is_file():
+                    raise ExportStageError(
+                        "EXPORT_ASSET_MISSING",
+                        f"Asset {aid!r} declared at {rel_asset_path!r} is missing on disk under --prod.",
+                    )
+                actual_asset_sha = sha256_file(asset_p).lower()
+                if actual_asset_sha != expected_sha:
+                    raise ExportStageError(
+                        "EXPORT_ASSET_TAMPERED",
+                        f"Asset {aid!r} sha256 mismatch on disk: expected={expected_sha}, actual={actual_asset_sha}.",
+                    )
 
     # Verify all chapter MP4s and WAVs inside project_dir (non-symlink, intact sha256)
     vc_by_id = {c.chapter_id: c for c in voice_manifest.chapters}
     tl_by_id = {c.chapter_id: c for c in timeline_artifact.chapters}
     chapter_mp4s: List[Path] = []
-    chapter_wavs: List[Tuple[Path, int]] = []
+    chapter_wavs: List[Tuple[Path, int, int]] = []
     for rm_ch in render_manifest.chapters:
+        tl_ch = tl_by_id[rm_ch.chapter_id]
         mp4_p = _check_safe_project_path(
             proj_dir / rm_ch.video_path,
             project_dir=proj_dir,
@@ -662,6 +718,18 @@ def export_final_stage(
             raise ExportStageError(
                 "EXPORT_CHAPTER_VIDEO_TAMPERED",
                 f"Chapter {rm_ch.chapter_id} video sha256 mismatch: expected={rm_ch.video_sha256}, actual={actual_sha}.",
+            )
+        ch_probe = probe_media_file(mp4_p, ffprobe_bin=fp_bin)
+        ch_streams = ch_probe.get("streams") or []
+        ch_v = next((s for s in ch_streams if isinstance(s, dict) and s.get("codec_type") == "video"), None)
+        ch_v_dur_raw = (ch_v.get("duration") if ch_v else None) or (ch_probe.get("format") or {}).get("duration")
+        ch_v_dur_s = _safe_float_or_none(ch_v_dur_raw)
+        ch_v_dur_ms = (ch_v_dur_s * 1000.0) if ch_v_dur_s is not None else -1.0
+        if ch_v_dur_ms < 0.0 or round(abs(ch_v_dur_ms - float(tl_ch.chapter_slot_dur_ms)), 3) >= EXPECTED_DUR_MAX_DIFF_MS:
+            raise ExportStageError(
+                "EXPORT_CHAPTER_VIDEO_DURATION_MISMATCH",
+                f"Chapter {rm_ch.chapter_id} video duration ({ch_v_dur_ms:.1f}ms) deviates from timeline "
+                f"chapter_slot_dur_ms ({tl_ch.chapter_slot_dur_ms}ms) by >= {EXPECTED_DUR_MAX_DIFF_MS:.0f}ms.",
             )
         chapter_mp4s.append(mp4_p)
 
@@ -680,7 +748,7 @@ def export_final_stage(
                 "EXPORT_CHAPTER_AUDIO_TAMPERED",
                 f"Chapter {rm_ch.chapter_id} audio sha256 mismatch: expected={vc_ch.wav_sha256}, actual={actual_wav_sha}.",
             )
-        chapter_wavs.append((wav_p, tl_by_id[rm_ch.chapter_id].chapter_slot_dur_ms))
+        chapter_wavs.append((wav_p, tl_ch.chapter_audio_dur_ms, tl_ch.chapter_slot_dur_ms))
 
     # Validate optional BGM & SFX paths and numeric parameters
     if isinstance(bgm_gain_db, bool) or not math.isfinite(float(bgm_gain_db)):

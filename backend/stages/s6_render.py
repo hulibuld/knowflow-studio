@@ -827,6 +827,11 @@ def compile_render_stage(
                 repair_attempts=repair_counts_by_beat.get(bp.beat_id, 0),
                 scene_html_path=bp.scene_html_rel,
                 illustrative_badge_rendered=bp.illustrative_badge_rendered,
+                media_asset_id=(
+                    getattr(bp.beat_storyboard.payload, "asset_id", None)
+                    if bp.beat_storyboard.payload.primitive.value == "media_stage"
+                    else None
+                ),
             )
             for bp in beat_plans
         ]

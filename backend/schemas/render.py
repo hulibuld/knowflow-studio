@@ -61,6 +61,7 @@ class BeatRenderRecordSchema(BaseModel):
     repair_attempts: int = Field(default=0, ge=0)
     scene_html_path: Optional[str] = None
     illustrative_badge_rendered: bool = False
+    media_asset_id: Optional[str] = None
 
     @model_validator(mode="after")
     def _check_frames_consistency(self) -> "BeatRenderRecordSchema":

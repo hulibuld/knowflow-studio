@@ -369,11 +369,15 @@ def detect_freeze_intervals(
     return freezes
 
 
+EXPECTED_DUR_MAX_DIFF_MS = 100.0
+
+
 def _check_1_av_sync_and_encoding(
     probe: Dict[str, Any],
     *,
     mp4_path: Path,
     expected_fps: int,
+    expected_total_dur_ms: Optional[int] = None,
 ) -> QACheckResultSchema:
     streams = probe.get("streams") or []
     v_stream = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"), None)
@@ -401,6 +405,19 @@ def _check_1_av_sync_and_encoding(
         diff_ms = abs(v_dur_s - a_dur_s) * 1000.0
         if round(diff_ms, 3) >= AV_SYNC_MAX_DIFF_MS:
             reasons.append(f"|video_dur - audio_dur|={diff_ms:.1f}ms >= {AV_SYNC_MAX_DIFF_MS:.0f}ms")
+        if expected_total_dur_ms is not None:
+            v_exp_diff_ms = abs(v_dur_s * 1000.0 - float(expected_total_dur_ms))
+            a_exp_diff_ms = abs(a_dur_s * 1000.0 - float(expected_total_dur_ms))
+            if round(v_exp_diff_ms, 3) >= EXPECTED_DUR_MAX_DIFF_MS:
+                reasons.append(
+                    f"|video_dur - expected_total_dur|={v_exp_diff_ms:.1f}ms >= {EXPECTED_DUR_MAX_DIFF_MS:.0f}ms "
+                    f"(video={v_dur_s * 1000.0:.1f}ms, expected={expected_total_dur_ms}ms)"
+                )
+            if round(a_exp_diff_ms, 3) >= EXPECTED_DUR_MAX_DIFF_MS:
+                reasons.append(
+                    f"|audio_dur - expected_total_dur|={a_exp_diff_ms:.1f}ms >= {EXPECTED_DUR_MAX_DIFF_MS:.0f}ms "
+                    f"(audio={a_dur_s * 1000.0:.1f}ms, expected={expected_total_dur_ms}ms)"
+                )
 
     pix_fmt = str(v_stream.get("pix_fmt") or "") if v_stream else ""
     if pix_fmt != "yuv420p":
@@ -436,6 +453,7 @@ def _check_1_av_sync_and_encoding(
         metrics={
             "video_dur_ms": round(v_dur_s * 1000.0, 2) if v_dur_s is not None else None,
             "audio_dur_ms": round(a_dur_s * 1000.0, 2) if a_dur_s is not None else None,
+            "expected_total_dur_ms": expected_total_dur_ms,
             "av_diff_ms": round(diff_ms, 2) if diff_ms is not None else None,
             "pix_fmt": pix_fmt,
             "r_fps": round(r_fps, 4) if r_fps is not None else None,
@@ -592,17 +610,20 @@ def _check_5_whitelist_aware_freeze(
         if frz["duration_s"] <= FREEZE_WARN_SEC:
             continue
         f_start, f_end = frz["start_s"], frz["end_s"]
+        non_wl_dur_s = 0.0
         overlapping_non_wl: List[str] = []
         for b_start, b_end, prim, ch_id, b_id in beat_windows:
             ov = min(f_end, b_end) - max(f_start, b_start)
-            if ov > 0.1 and prim not in FREEZE_WHITELIST_PRIMITIVES:
+            if ov > 0.0 and prim not in FREEZE_WHITELIST_PRIMITIVES:
+                non_wl_dur_s += ov
                 overlapping_non_wl.append(f"{ch_id}/{b_id}({prim})")
-        if overlapping_non_wl:
+        if overlapping_non_wl and round(non_wl_dur_s, 3) > FREEZE_WARN_SEC:
             flagged.append(
                 {
                     "start_s": f_start,
                     "end_s": f_end,
                     "duration_s": frz["duration_s"],
+                    "non_whitelisted_duration_s": round(non_wl_dur_s, 3),
                     "beats": overlapping_non_wl,
                 }
             )
@@ -656,6 +677,28 @@ def _check_6_dual_disclosure_and_license(
         if prod and not str(entry.get("sha256") or "").strip():
             missing_sha_assets.append(aid)
 
+    media_stage_beats = [
+        (ch.chapter_id, b.beat_id, b.media_asset_id)
+        for ch in render_manifest.chapters
+        for b in ch.beats
+        if b.primitive == "media_stage"
+    ]
+    missing_media_assets: List[str] = []
+    if prod and media_stage_beats:
+        if not asset_manifest:
+            reasons.append(
+                f"media_stage beat(s) present under --prod ({len(media_stage_beats)}) "
+                "but asset_manifest.json is missing or empty"
+            )
+        else:
+            for ch_id, b_id, aid in media_stage_beats:
+                if not aid or not str(aid).strip() or str(aid) not in asset_manifest:
+                    missing_media_assets.append(f"{ch_id}/{b_id}:{aid or '<missing>'}")
+            if missing_media_assets:
+                reasons.append(
+                    f"media_stage asset_id(s) missing from asset_manifest.json in --prod: {missing_media_assets}"
+                )
+
     if prod and unknown_assets:
         reasons.append(f"unknown/missing license in --prod: {unknown_assets}")
     if prod and missing_sha_assets:
@@ -704,7 +747,12 @@ def run_six_item_qa(
     )
 
     checks = [
-        _check_1_av_sync_and_encoding(probe, mp4_path=final_mp4_path, expected_fps=render_manifest.fps),
+        _check_1_av_sync_and_encoding(
+            probe,
+            mp4_path=final_mp4_path,
+            expected_fps=render_manifest.fps,
+            expected_total_dur_ms=sum(c.chapter_slot_dur_ms for c in timeline_artifact.chapters),
+        ),
         _check_2_master_loudness(measured_ln, mix_loudnorm=mix_loudnorm),
         _check_3_black_and_silence(blacks, silences),
         _check_4_layout_overflow_and_collision(render_manifest),

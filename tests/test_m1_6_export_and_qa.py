@@ -562,8 +562,9 @@ class TestM16ExportAndQA(unittest.TestCase):
                 timeline_artifact=tl_art,
             )
             self.assertEqual(c5_wl.status, "PASS")
+            rm_art.chapters[0].beats[0].primitive = "data_chart"
             c5_warn = _check_5_whitelist_aware_freeze(
-                [{"start_s": 2.5, "end_s": 5.5, "duration_s": 3.0}],
+                [{"start_s": 1.0, "end_s": 4.0, "duration_s": 3.0}],
                 render_manifest=rm_art,
                 timeline_artifact=tl_art,
             )
@@ -675,6 +676,105 @@ class TestM16ExportAndQA(unittest.TestCase):
                 )
                 self.assertTrue(manifest.hardsub_enabled)
                 self.assertTrue(qa.passed)
+
+
+
+    def test_10_four_user_confirmed_defects_closed(self) -> None:
+        """Verify all 4 user-confirmed defects: single-chapter silence, truncated video, QA#5 overlap, media_stage --prod gate."""
+        from backend.qa.checks import _check_1_av_sync_and_encoding
+
+        # 1. Single-chapter silent TTS (ch01 active 2.0s + ch02 silent 2.0s) MUST NOT be masked by Room Tone -> QA#3 FAIL
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            # Replace ch02.wav with 2.0s pure silence and update sha256 in voice manifest
+            ch02_wav = proj / "audio" / "ch02.wav"
+            _write_silent_wav(ch02_wav, duration_s=2.0)
+            vc_data = json.loads(vc_p.read_text(encoding="utf-8"))
+            vc_data["chapters"][1]["wav_sha256"] = sha256_file(ch02_wav)
+            vc_p.write_text(json.dumps(vc_data), encoding="utf-8")
+            manifest, qa = export_final_file(
+                rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True, fail_on_qa=False
+            )
+            c3 = next(c for c in qa.checks if c.check_id == 3)
+            self.assertEqual(c3.status, "FAIL", f"Single-chapter silent TTS escaped QA#3: {c3}")
+            self.assertFalse(qa.passed)
+            self.assertTrue(any("EXPORT_SILENT_CHAPTER_DETECTED" in w for w in manifest.warnings))
+
+        # 2. Truncated chapter video (1.5s video for 2.5s slot) blocked in preflight AND QA#1 checks expected_total_dur_ms
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            trunc_mp4 = proj / "renders" / "ch01.mp4"
+            _write_test_mp4(trunc_mp4, duration_s=1.5, fps=30, width=640, height=360)
+            rm_data = json.loads(rm_p.read_text(encoding="utf-8"))
+            rm_data["chapters"][0]["video_sha256"] = sha256_file(trunc_mp4)
+            rm_p.write_text(json.dumps(rm_data), encoding="utf-8")
+            with self.assertRaises(ExportStageError) as ctx:
+                export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+            self.assertEqual(ctx.exception.code, "EXPORT_CHAPTER_VIDEO_DURATION_MISMATCH")
+
+            # Also test QA#1 directly with 3.0s truncated video+audio vs 5000ms expected_total_dur_ms
+            probe_trunc = {
+                "streams": [
+                    {"codec_type": "video", "duration": "3.000", "pix_fmt": "yuv420p", "r_frame_rate": "30/1", "avg_frame_rate": "30/1"},
+                    {"codec_type": "audio", "duration": "3.010"},
+                ],
+                "format": {"duration": "3.010"},
+            }
+            c1 = _check_1_av_sync_and_encoding(probe_trunc, mp4_path=trunc_mp4, expected_fps=30, expected_total_dur_ms=5000)
+            self.assertEqual(c1.status, "FAIL")
+
+        # 3. QA#5 whitelist-adjacent freeze: 2.80s in editorial_card + 0.15s in data_chart -> PASS (not false-positive WARN)
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, _ = _make_two_chapter_export_project(proj, prod_compatible=True)
+            rm = RenderManifestArtifact.model_validate_json(rm_p.read_text(encoding="utf-8"))
+            tl = TimelineCompiledArtifact.model_validate_json(tl_p.read_text(encoding="utf-8"))
+            # ch01 (0..2.5s) is editorial_card (whitelisted), ch02 (2.5..4.5s) -> set to data_chart (non-whitelisted)
+            rm.chapters[1].beats[0].primitive = "data_chart"
+            # Freeze 0.0..2.65s: 2.50s in editorial_card, only 0.15s in data_chart -> MUST PASS
+            c5_pass = _check_5_whitelist_aware_freeze(
+                [{"start_s": 0.0, "end_s": 2.65, "duration_s": 2.65}],
+                render_manifest=rm,
+                timeline_artifact=tl,
+            )
+            self.assertEqual(c5_pass.status, "PASS", f"False-positive WARN on 0.15s spillover: {c5_pass}")
+            # Now make ch01 non-whitelisted too: 2.65s non-whitelisted -> MUST WARN
+            rm.chapters[0].beats[0].primitive = "data_chart"
+            c5_warn = _check_5_whitelist_aware_freeze(
+                [{"start_s": 0.0, "end_s": 2.65, "duration_s": 2.65}],
+                render_manifest=rm,
+                timeline_artifact=tl,
+            )
+            self.assertEqual(c5_warn.status, "WARN")
+
+        # 4. --prod asset license gate cannot be bypassed by deleting/emptying asset_manifest.json when media_stage exists
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            rm_p, tl_p, vc_p = _make_two_chapter_export_project(proj, prod_compatible=True)
+            rm_data = json.loads(rm_p.read_text(encoding="utf-8"))
+            rm_data["chapters"][0]["beats"][0]["primitive"] = "media_stage"
+            rm_data["chapters"][0]["beats"][0]["media_asset_id"] = "hero_img"
+            rm_p.write_text(json.dumps(rm_data), encoding="utf-8")
+            # Missing asset_manifest.json -> blocked
+            with self.assertRaises(ExportStageError) as ctx_m1:
+                export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+            self.assertEqual(ctx_m1.exception.code, "EXPORT_ASSET_MANIFEST_REQUIRED")
+            # Empty {"assets": []} -> blocked
+            (proj / "asset_manifest.json").write_text(json.dumps({"assets": []}), encoding="utf-8")
+            with self.assertRaises(ExportStageError) as ctx_m2:
+                export_final_file(rm_p, timeline_compiled_path=tl_p, voice_manifest_path=vc_p, hardsub=False, prod=True)
+            self.assertEqual(ctx_m2.exception.code, "EXPORT_ASSET_MANIFEST_REQUIRED")
+            # QA#6 directly with empty asset_manifest and media_stage beat -> FAIL
+            rm_obj = RenderManifestArtifact.model_validate(rm_data)
+            c6 = _check_6_dual_disclosure_and_license(
+                {"format": {"tags": {"comment": "AI-Assisted Video | Generated by KnowFlow Studio"}}},
+                render_manifest=rm_obj,
+                asset_manifest={},
+                prod=True,
+            )
+            self.assertEqual(c6.status, "FAIL")
 
 
 if __name__ == "__main__":
