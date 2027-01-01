@@ -6,6 +6,7 @@ import argparse
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -258,7 +259,7 @@ class TestM31AgentSkill(unittest.TestCase):
     def test_06_round1_adversarial_regressions(self) -> None:
         # 1. --cwd outside REPO_ROOT still resolves backend.cli.main via PYTHONPATH; symlink cwd rejected
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td).resolve()
+            root = Path(td)
             real_cwd = root / "work"
             real_cwd.mkdir()
             rc_cwd, p_cwd = self.run_json.dispatch_request({"action": "run", "args": {}}, cwd=real_cwd)
@@ -360,6 +361,168 @@ class TestM31AgentSkill(unittest.TestCase):
             obj = json.loads(buf.getvalue())
             self.assertFalse(obj["ok"])
             self.assertEqual(obj["error_code"], "CLI_USAGE_ERROR")
+
+    def test_08_macos_system_root_symlink_patch(self) -> None:
+        # 1. Raw tempfile.TemporaryDirectory() works for both --request-file and --cwd without .resolve()
+        with tempfile.TemporaryDirectory() as td:
+            raw_root = Path(td)
+            req_file = raw_root / "req.json"
+            req_file.write_text(json.dumps({"action": "run", "args": {}}), encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_f = self.run_json.main(["--request-file", str(req_file)])
+            self.assertEqual(rc_f, 1)
+            self.assertEqual(json.loads(buf.getvalue())["error_code"], "PIPELINE_MISSING_ARGS")
+
+            rc_c, p_c = self.run_json.dispatch_request({"action": "run", "args": {}}, cwd=raw_root)
+            self.assertEqual(rc_c, 1)
+            self.assertEqual(p_c["error_code"], "PIPELINE_MISSING_ARGS")
+
+            # User symlink inside TemporaryDirectory (even hidden before `..`) must still be rejected
+            real_sub = raw_root / "real_sub"
+            real_sub.mkdir()
+            sym_sub = raw_root / "sym_sub"
+            sym_sub.symlink_to(real_sub)
+            tricky_req = sym_sub / ".." / "req.json"
+            buf_t = io.StringIO()
+            with redirect_stdout(buf_t):
+                rc_t = self.run_json.main(["--request-file", str(tricky_req)])
+            self.assertEqual(rc_t, 2)
+            self.assertEqual(json.loads(buf_t.getvalue())["error_code"], "REF_SYMLINK_FORBIDDEN")
+
+        # 2. System temp dir (/tmp on POSIX, %TEMP% on Windows) works directly for --request-file
+        base_tmp = Path("/tmp") if os.name == "posix" else Path(tempfile.gettempdir())
+        tmp_req = base_tmp / f"kf_m31_unittest_{os.getpid()}.json"
+        try:
+            tmp_req.write_text(json.dumps({"action": "run", "args": {}}), encoding="utf-8")
+            buf_tmp = io.StringIO()
+            with redirect_stdout(buf_tmp):
+                rc_tmp = self.run_json.main(["--request-file", str(tmp_req)])
+            self.assertEqual(rc_tmp, 1)
+            self.assertEqual(json.loads(buf_tmp.getvalue())["error_code"], "PIPELINE_MISSING_ARGS")
+        finally:
+            tmp_req.unlink(missing_ok=True)
+
+        # 3. Deterministic platform checks for _is_macos_system_root_symlink & _check_no_user_symlink
+        orig_is_symlink = Path.is_symlink
+
+        def fake_is_symlink_var_tmp(p: Path) -> bool:
+            if str(p) in ("/var", "/tmp", "/etc"):
+                return True
+            if str(p) == "/tmp/user_link":
+                return True
+            return False
+
+        def fake_readlink_macos(p: Path) -> str:
+            mapping = {
+                "/var": "private/var",
+                "/tmp": "private/tmp",
+                "/etc": "/private/etc",
+                "/tmp/user_link": "/etc/passwd",
+            }
+            if str(p) in mapping:
+                return mapping[str(p)]
+            raise OSError("not a symlink")
+
+        with mock.patch.object(sys, "platform", "darwin"),              mock.patch.object(Path, "is_symlink", fake_is_symlink_var_tmp),              mock.patch.object(os, "readlink", fake_readlink_macos):
+            # Allowed macOS OS root symlinks
+            self.run_json._check_no_user_symlink(Path("/var/folders/53/T/tmp123/req.json"), label="request_file")
+            self.run_json._check_no_user_symlink(Path("/tmp/kf_m31_probe_req.json"), label="request_file")
+            self.run_json._check_no_user_symlink(Path("/etc/hosts"), label="request_file")
+            # User symlink inside /tmp still rejected
+            with self.assertRaises(self.run_json.SkillDispatchError) as ctx_u:
+                self.run_json._check_no_user_symlink(Path("/tmp/user_link/req.json"), label="request_file")
+            self.assertEqual(ctx_u.exception.code, "REF_SYMLINK_FORBIDDEN")
+
+        # Mismatched target on darwin (e.g. /tmp -> /private/var) rejected
+        with mock.patch.object(sys, "platform", "darwin"),              mock.patch.object(Path, "is_symlink", lambda p: str(p) == "/tmp"),              mock.patch.object(os, "readlink", lambda p: "/private/var"):
+            with self.assertRaises(self.run_json.SkillDispatchError) as ctx_m:
+                self.run_json._check_no_user_symlink(Path("/tmp/req.json"), label="request_file")
+            self.assertEqual(ctx_m.exception.code, "REF_SYMLINK_FORBIDDEN")
+
+        # On non-darwin (linux), /tmp symlink is NOT exempted
+        with mock.patch.object(sys, "platform", "linux"),              mock.patch.object(Path, "is_symlink", lambda p: str(p) == "/tmp"),              mock.patch.object(os, "readlink", lambda p: "private/tmp"):
+            with self.assertRaises(self.run_json.SkillDispatchError) as ctx_l:
+                self.run_json._check_no_user_symlink(Path("/tmp/req.json"), label="request_file")
+            self.assertEqual(ctx_l.exception.code, "REF_SYMLINK_FORBIDDEN")
+
+        # 4. Empty / whitespace / NUL-byte --request-file and --cwd return SKILL_INVALID_REQUEST
+        for bad_rf in ("", "   ", "/tmp/bad\x00.json"):
+            buf_b = io.StringIO()
+            with redirect_stdout(buf_b):
+                rc_b = self.run_json.main(["--request-file", bad_rf])
+            self.assertEqual(rc_b, 2)
+            self.assertEqual(json.loads(buf_b.getvalue())["error_code"], "SKILL_INVALID_REQUEST")
+
+        rc_nul, p_nul = self.run_json.dispatch_request({"action": "run", "args": {}}, cwd="/tmp/bad\x00dir")
+        self.assertEqual(rc_nul, 2)
+        self.assertEqual(p_nul["error_code"], "SKILL_INVALID_REQUEST")
+
+
+    def test_09_windows_cross_platform_hardening(self) -> None:
+        # 1. UTF-8 BOM in --request-file and stdin (Windows PowerShell / Notepad default)
+        with tempfile.TemporaryDirectory() as td:
+            bom_req = Path(td) / "bom_req.json"
+            bom_req.write_bytes(b"\xef\xbb\xbf" + json.dumps({"action": "run", "args": {}}).encode("utf-8"))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_bom = self.run_json.main(["--request-file", str(bom_req)])
+            self.assertEqual(rc_bom, 1)
+            self.assertEqual(json.loads(buf.getvalue())["error_code"], "PIPELINE_MISSING_ARGS")
+
+        proc_bom_stdin = subprocess.run(
+            [sys.executable, str(RUN_JSON_PY)],
+            input=b"\xef\xbb\xbf" + json.dumps({"action": "run", "args": {}}).encode("utf-8"),
+            capture_output=True,
+        )
+        self.assertEqual(proc_bom_stdin.returncode, 1)
+        self.assertEqual(json.loads(proc_bom_stdin.stdout.decode("utf-8"))["error_code"], "PIPELINE_MISSING_ARGS")
+
+        # 2. dispatch_request passes PYTHONUTF8=1, PYTHONIOENCODING=utf-8, and encoding="utf-8" to subprocess.run
+        captured_kwargs: dict = {}
+
+        def fake_subproc_run(argv, **kwargs):
+            captured_kwargs.update(kwargs)
+            return mock.Mock(returncode=0, stdout=json.dumps({"ok": True, "title": "中文科普测试"}), stderr="")
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_subproc_run):
+            rc_u, p_u = self.run_json.dispatch_request({"action": "run", "args": {"demo": True}})
+        self.assertEqual(rc_u, 0)
+        self.assertEqual(p_u["title"], "中文科普测试")
+        self.assertEqual(captured_kwargs.get("encoding"), "utf-8")
+        self.assertEqual(captured_kwargs.get("errors"), "replace")
+        self.assertEqual(captured_kwargs["env"].get("PYTHONUTF8"), "1")
+        self.assertEqual(captured_kwargs["env"].get("PYTHONIOENCODING"), "utf-8")
+
+        # 3. Windows NTFS junction detected and rejected with REF_SYMLINK_FORBIDDEN
+        with tempfile.TemporaryDirectory() as td:
+            junc_dir = Path(td) / "junction_target"
+            junc_dir.mkdir()
+            with mock.patch.object(os.path, "isjunction", lambda p: Path(p) == junc_dir, create=True):
+                with self.assertRaises(self.run_json.SkillDispatchError) as ctx_j:
+                    self.run_json._check_no_user_symlink(junc_dir / "req.json", label="request_file")
+                self.assertEqual(ctx_j.exception.code, "REF_SYMLINK_FORBIDDEN")
+
+        # 4. _emit_json gracefully falls back to ensure_ascii=True on legacy non-UTF-8 Windows consoles (cp1252)
+        class AsciiOnlyStream:
+            def __init__(self) -> None:
+                self.chunks: list[str] = []
+
+            def write(self, s: str) -> int:
+                s.encode("ascii")  # raises UnicodeEncodeError for CJK
+                self.chunks.append(s)
+                return len(s)
+
+            def flush(self) -> None:
+                pass
+
+        stream = AsciiOnlyStream()
+        with redirect_stdout(stream):  # type: ignore[arg-type]
+            self.run_json._emit_json({"ok": True, "msg": "中文测试"})
+        emitted = json.loads("".join(stream.chunks))
+        self.assertEqual(emitted, {"ok": True, "msg": "中文测试"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -157,6 +157,61 @@ def _scrub_secrets_recursive(obj: Any) -> Any:
     return obj
 
 
+_MACOS_SYSTEM_ROOT_SYMLINKS: Dict[str, Tuple[str, ...]] = {
+    "/tmp": ("private/tmp", "/private/tmp"),
+    "/var": ("private/var", "/private/var"),
+    "/etc": ("private/etc", "/private/etc"),
+}
+
+
+def _is_macos_system_root_symlink(path: Path) -> bool:
+    """Allow standard macOS OS-level root symlinks (/tmp, /var, /etc -> private/*)."""
+    if sys.platform != "darwin":
+        return False
+    allowed_targets = _MACOS_SYSTEM_ROOT_SYMLINKS.get(str(path))
+    if not allowed_targets:
+        return False
+    try:
+        return os.readlink(path) in allowed_targets
+    except OSError:
+        return False
+
+
+def _check_no_user_symlink(path: Path, *, label: str) -> Path:
+    """Verify neither `path` nor any ancestor is a user symlink (walking before `..` collapse).
+
+    On macOS (`sys.platform == "darwin"`), standard OS root symlinks
+    (`/tmp -> private/tmp`, `/var -> private/var`, `/etc -> private/etc`) are allowed;
+    all user-level symlinks at any depth remain strictly forbidden.
+    """
+    path_str = str(path)
+    if not path_str.strip() or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in path_str):
+        raise SkillDispatchError("SKILL_INVALID_REQUEST", f"{label} path contains invalid characters.")
+
+    if path.drive and not path.root:
+        raise SkillDispatchError("SKILL_INVALID_REQUEST", f"{label} must not be a drive-relative path: {path}")
+    raw_path = path if path.is_absolute() else (Path.cwd() / path)
+    anchor = raw_path.anchor
+    if os.name == "posix" and anchor == "//":
+        anchor = "/"
+    cur = Path(anchor) if anchor else Path(".")
+    parts = raw_path.parts[1:] if raw_path.anchor else raw_path.parts
+    for part in parts:
+        if part == ".":
+            continue
+        if part == "..":
+            cur = cur.parent
+            continue
+        cur = cur / part
+        try:
+            is_sym = cur.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(cur))
+        except OSError as exc:
+            raise SkillDispatchError("SKILL_INVALID_REQUEST", f"Cannot inspect {label} path: {exc}") from exc
+        if is_sym and not _is_macos_system_root_symlink(cur):
+            raise SkillDispatchError("REF_SYMLINK_FORBIDDEN", f"Symlink not allowed in {label} path: {cur}")
+    return cur
+
+
 def _validate_str(key: str, val: Any) -> str:
     if not isinstance(val, str) or not val.strip():
         raise SkillDispatchError("SKILL_INVALID_REQUEST", f"Argument {key!r} must be a non-empty string.")
@@ -324,15 +379,10 @@ def dispatch_request(
                 "error_code": "SKILL_INVALID_REQUEST",
                 "message": "cwd must be a non-empty directory path.",
             }
-        cwd_path = Path(cwd)
-        cwd_abs = cwd_path if cwd_path.is_absolute() else (Path.cwd() / cwd_path)
-        for cand in [cwd_abs] + list(cwd_abs.parents):
-            if cand.is_symlink():
-                return 2, {
-                    "ok": False,
-                    "error_code": "REF_SYMLINK_FORBIDDEN",
-                    "message": f"Symlink not allowed in cwd path: {cand}",
-                }
+        try:
+            cwd_abs = _check_no_user_symlink(Path(cwd), label="cwd")
+        except SkillDispatchError as exc:
+            return exc.exit_code, {"ok": False, "error_code": exc.code, "message": exc.message}
         if not cwd_abs.is_dir():
             return 2, {
                 "ok": False,
@@ -345,6 +395,8 @@ def dispatch_request(
 
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
     existing_pp = env.get("PYTHONPATH", "")
     repo_str = str(REPO_ROOT)
     env["PYTHONPATH"] = f"{repo_str}{os.pathsep}{existing_pp}" if existing_pp else repo_str
@@ -355,6 +407,8 @@ def dispatch_request(
             shell=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             cwd=run_cwd,
             env=env,
@@ -411,23 +465,24 @@ def dispatch_request(
 
 def _read_request_payload(args: argparse.Namespace) -> Dict[str, Any]:
     if args.request is not None:
-        raw_bytes = args.request.encode("utf-8")
+        try:
+            raw_bytes = args.request.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise SkillDispatchError("SKILL_INVALID_REQUEST", f"Request is not valid UTF-8: {exc}") from exc
         if len(raw_bytes) > MAX_REQUEST_BYTES:
             raise SkillDispatchError("SKILL_INVALID_REQUEST", f"Request exceeds {MAX_REQUEST_BYTES} bytes limit.")
-        raw_text = args.request
+        raw_text = args.request.removeprefix("\ufeff")
     elif args.request_file is not None:
+        if not isinstance(args.request_file, str) or not args.request_file.strip():
+            raise SkillDispatchError("SKILL_INVALID_REQUEST", "request_file must be a non-empty file path.")
         p = Path(args.request_file)
-        # Reject symlinks on file or any ancestor
-        cur = p if p.is_absolute() else (Path.cwd() / p)
-        for cand in [cur] + list(cur.parents):
-            if cand.is_symlink():
-                raise SkillDispatchError("REF_SYMLINK_FORBIDDEN", f"Symlink not allowed in request_file path: {cand}")
+        cur = _check_no_user_symlink(p, label="request_file")
         if not cur.is_file():
             raise SkillDispatchError("SKILL_INVALID_REQUEST", f"request_file not found: {p}")
         if cur.stat().st_size > MAX_REQUEST_BYTES:
             raise SkillDispatchError("SKILL_INVALID_REQUEST", f"request_file exceeds {MAX_REQUEST_BYTES} bytes limit.")
         try:
-            raw_text = cur.read_text(encoding="utf-8")
+            raw_text = cur.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             raise SkillDispatchError("SKILL_INVALID_REQUEST", f"Cannot read request_file: {exc}") from exc
     else:
@@ -437,11 +492,11 @@ def _read_request_payload(args: argparse.Namespace) -> Dict[str, Any]:
             if len(raw_bytes) > MAX_REQUEST_BYTES:
                 raise SkillDispatchError("SKILL_INVALID_REQUEST", f"stdin request exceeds {MAX_REQUEST_BYTES} bytes limit.")
             try:
-                raw_text = raw_bytes.decode("utf-8")
+                raw_text = raw_bytes.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise SkillDispatchError("SKILL_INVALID_REQUEST", f"stdin request is not valid UTF-8: {exc}") from exc
         else:
-            raw_text = sys.stdin.read(MAX_REQUEST_BYTES + 1)
+            raw_text = sys.stdin.read(MAX_REQUEST_BYTES + 1).removeprefix("\ufeff")
             if len(raw_text.encode("utf-8")) > MAX_REQUEST_BYTES:
                 raise SkillDispatchError("SKILL_INVALID_REQUEST", f"stdin request exceeds {MAX_REQUEST_BYTES} bytes limit.")
 
@@ -473,19 +528,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SkillDispatchError as exc:
-        print(json.dumps({"ok": False, "error_code": exc.code, "message": exc.message}, ensure_ascii=False, indent=2))
+        _emit_json({"ok": False, "error_code": exc.code, "message": exc.message})
         return exc.exit_code
 
     try:
         req = _read_request_payload(args)
     except SkillDispatchError as exc:
-        print(json.dumps({"ok": False, "error_code": exc.code, "message": exc.message}, ensure_ascii=False, indent=2))
+        _emit_json({"ok": False, "error_code": exc.code, "message": exc.message})
         return exc.exit_code
 
     rc, payload = dispatch_request(req, cwd=args.cwd)
-    print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+    _emit_json(payload)
     return rc
 
 
+def _emit_json(payload: Dict[str, Any]) -> None:
+    """Emit strict JSON to stdout safely across POSIX and legacy Windows codepages."""
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        print(json.dumps(payload, ensure_ascii=True, indent=2, allow_nan=False))
+
+
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     sys.exit(main())
