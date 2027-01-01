@@ -1,0 +1,655 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2027-01-01T15:02:17Z",
+  "execution_mode": "offline_deterministic",
+  "style_profile": {
+    "profile_name": "knowflow_bench_editorial",
+    "estimated_visual_change_s": 2.8,
+    "effective_visual_change_s": 3.5,
+    "floor_min_visual_change_s": 3.5
+  },
+  "human_checklist_meta": {
+    "scale": "1-5",
+    "rater_count": 1,
+    "single_rater_limitation": true,
+    "methodology_note": "Structured 5-dimension checklist evaluated by a single rater (N=1) on fixed public corpora. Scores are subject to single-evaluator bias and do not constitute a statistically powered multi-rater user study; use alongside deterministic engineering/fidelity/containment metrics.",
+    "dimensions": [
+      "factual_accuracy",
+      "visual_rhythm_pacing",
+      "information_hierarchy",
+      "spoken_naturalness",
+      "citation_traceability"
+    ]
+  },
+  "corpora": [
+    {
+      "corpus_id": "01_economics_data",
+      "domain": "经济数据",
+      "arms": {
+        "knowflow_styled": {
+          "arm": "knowflow_styled",
+          "corpus_id": "01_economics_data",
+          "engineering": {
+            "stage2_compile_pass": true,
+            "stage3_compile_pass": true,
+            "end_to_end_pass": true,
+            "stage2_error_count": 0,
+            "stage3_error_count": 0,
+            "stage2_errors": [],
+            "stage3_errors": [],
+            "beat_count": 4,
+            "short_beat_violations": 0,
+            "layout_diversity_pass": true,
+            "layout_diversity_warnings": [],
+            "style_profile_applied": true,
+            "effective_visual_change_s": 3.5,
+            "rhythm_clamped_to_floor": true,
+            "elapsed_ms": 22.16,
+            "input_digest": "6e69767c44e2cf58"
+          },
+          "fidelity": {
+            "verified_facts": 5,
+            "total_facts": 5,
+            "fact_fidelity_pct": 100.0,
+            "grounded_charts": 1,
+            "total_charts": 1,
+            "chart_grounding_pass_rate_pct": 100.0,
+            "chart_grounding_errors": [],
+            "fact_details": [
+              {
+                "id": "econ_lcoe_2010",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "0.417",
+                  "2010"
+                ]
+              },
+              {
+                "id": "econ_lcoe_2023",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "0.044",
+                  "2023"
+                ]
+              },
+              {
+                "id": "econ_drop_89",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "89%"
+                ]
+              },
+              {
+                "id": "econ_gw_2023",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "1419"
+                ]
+              },
+              {
+                "id": "econ_swanson_20",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "20%"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 2,
+            "exempt_evidence_doc_count": 1,
+            "containment_pass_count": 2,
+            "containment_pass_rate_pct": 100.0,
+            "mean_non_exempt_containment_pct": 2.94,
+            "max_non_exempt_containment_pct": 5.88
+          },
+          "human_checklist": {
+            "mean_score_5pt": 4.6,
+            "dimensions": {
+              "factual_accuracy": 5.0,
+              "visual_rhythm_pacing": 4.0,
+              "information_hierarchy": 5.0,
+              "spoken_naturalness": 4.0,
+              "citation_traceability": 5.0
+            }
+          }
+        },
+        "naive_baseline": {
+          "arm": "naive_baseline",
+          "corpus_id": "01_economics_data",
+          "engineering": {
+            "stage2_compile_pass": false,
+            "stage3_compile_pass": false,
+            "end_to_end_pass": false,
+            "stage2_error_count": 1,
+            "stage3_error_count": 1,
+            "stage2_errors": [
+              "BEAT_TOO_SHORT (ch01, b01): est_dur_ms=1042ms < min=3500ms (at 4.8 chars/s [base=4.8, speed=1.0x], need >= 17 spoken chars). Expand beat, pass --allow-fast-beat, add `<!-- allow_fast: true -->`, or enable --auto-repair."
+            ],
+            "stage3_errors": [
+              "CONTAINMENT_TOO_HIGH (ch01, b01): editorial_card 3-gram containment=100.0% > 60% against beat.spoken. Distill bullets into concise non-redundant visual takeaways."
+            ],
+            "beat_count": 4,
+            "short_beat_violations": 1,
+            "layout_diversity_pass": false,
+            "layout_diversity_warnings": [
+              "WARN: LAYOUT_MONOTONY_DOMINANCE: primitive='editorial_card' accounts for 3/4 (75.0% > 50%) of episode beats; diversify visual primitives."
+            ],
+            "style_profile_applied": false,
+            "effective_visual_change_s": 4.5,
+            "rhythm_clamped_to_floor": false,
+            "elapsed_ms": 12.84,
+            "input_digest": "96662183f7ab4d7a"
+          },
+          "fidelity": {
+            "verified_facts": 0,
+            "total_facts": 5,
+            "fact_fidelity_pct": 0.0,
+            "grounded_charts": 0,
+            "total_charts": 1,
+            "chart_grounding_pass_rate_pct": 0.0,
+            "chart_grounding_errors": [
+              "DATA_CHART_VALUE_UNGROUNDED (ch01, b02): points[0] ('2010年'=0.95) has no match in source_quotes within unit_scale=None and <=1% / 1-dp tolerance. Ground in source_quotes or set is_illustrative: true."
+            ],
+            "fact_details": [
+              {
+                "id": "econ_lcoe_2010",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "0.417",
+                  "2010"
+                ]
+              },
+              {
+                "id": "econ_lcoe_2023",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "0.044",
+                  "2023"
+                ]
+              },
+              {
+                "id": "econ_drop_89",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "89%"
+                ]
+              },
+              {
+                "id": "econ_gw_2023",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "1419"
+                ]
+              },
+              {
+                "id": "econ_swanson_20",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "20%"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 3,
+            "exempt_evidence_doc_count": 0,
+            "containment_pass_count": 0,
+            "containment_pass_rate_pct": 0.0,
+            "mean_non_exempt_containment_pct": 100.0,
+            "max_non_exempt_containment_pct": 100.0
+          },
+          "human_checklist": {
+            "mean_score_5pt": 2.0,
+            "dimensions": {
+              "factual_accuracy": 2.0,
+              "visual_rhythm_pacing": 2.0,
+              "information_hierarchy": 2.0,
+              "spoken_naturalness": 3.0,
+              "citation_traceability": 1.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "corpus_id": "02_history_timeline",
+      "domain": "历史时间线",
+      "arms": {
+        "knowflow_styled": {
+          "arm": "knowflow_styled",
+          "corpus_id": "02_history_timeline",
+          "engineering": {
+            "stage2_compile_pass": true,
+            "stage3_compile_pass": true,
+            "end_to_end_pass": true,
+            "stage2_error_count": 0,
+            "stage3_error_count": 0,
+            "stage2_errors": [],
+            "stage3_errors": [],
+            "beat_count": 4,
+            "short_beat_violations": 0,
+            "layout_diversity_pass": true,
+            "layout_diversity_warnings": [],
+            "style_profile_applied": true,
+            "effective_visual_change_s": 3.5,
+            "rhythm_clamped_to_floor": true,
+            "elapsed_ms": 12.79,
+            "input_digest": "3163933ee692b4a2"
+          },
+          "fidelity": {
+            "verified_facts": 4,
+            "total_facts": 4,
+            "fact_fidelity_pct": 100.0,
+            "grounded_charts": 0,
+            "total_charts": 0,
+            "chart_grounding_pass_rate_pct": null,
+            "chart_grounding_errors": [],
+            "fact_details": [
+              {
+                "id": "hist_138bce",
+                "category": "historical_date",
+                "matched": true,
+                "expected_tokens": [
+                  "138",
+                  "张骞",
+                  "大宛"
+                ]
+              },
+              {
+                "id": "hist_60bce",
+                "category": "historical_date",
+                "matched": true,
+                "expected_tokens": [
+                  "60",
+                  "西域都护府"
+                ]
+              },
+              {
+                "id": "hist_751ce",
+                "category": "historical_date",
+                "matched": true,
+                "expected_tokens": [
+                  "751",
+                  "怛罗斯"
+                ]
+              },
+              {
+                "id": "hist_1405_1433",
+                "category": "historical_date",
+                "matched": true,
+                "expected_tokens": [
+                  "1405",
+                  "1433",
+                  "郑和"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 2,
+            "exempt_evidence_doc_count": 1,
+            "containment_pass_count": 2,
+            "containment_pass_rate_pct": 100.0,
+            "mean_non_exempt_containment_pct": 1.67,
+            "max_non_exempt_containment_pct": 3.33
+          },
+          "human_checklist": {
+            "mean_score_5pt": 4.6,
+            "dimensions": {
+              "factual_accuracy": 5.0,
+              "visual_rhythm_pacing": 4.0,
+              "information_hierarchy": 5.0,
+              "spoken_naturalness": 5.0,
+              "citation_traceability": 4.0
+            }
+          }
+        },
+        "naive_baseline": {
+          "arm": "naive_baseline",
+          "corpus_id": "02_history_timeline",
+          "engineering": {
+            "stage2_compile_pass": false,
+            "stage3_compile_pass": false,
+            "end_to_end_pass": false,
+            "stage2_error_count": 1,
+            "stage3_error_count": 1,
+            "stage2_errors": [
+              "BEAT_TOO_SHORT (ch01, b01): est_dur_ms=833ms < min=3500ms (at 4.8 chars/s [base=4.8, speed=1.0x], need >= 17 spoken chars). Expand beat, pass --allow-fast-beat, add `<!-- allow_fast: true -->`, or enable --auto-repair."
+            ],
+            "stage3_errors": [
+              "CONTAINMENT_TOO_HIGH (ch01, b01): editorial_card 3-gram containment=100.0% > 60% against beat.spoken. Distill bullets into concise non-redundant visual takeaways."
+            ],
+            "beat_count": 4,
+            "short_beat_violations": 1,
+            "layout_diversity_pass": false,
+            "layout_diversity_warnings": [
+              "WARN: LAYOUT_MONOTONY_DOMINANCE: primitive='editorial_card' accounts for 4/4 (100.0% > 50%) of episode beats; diversify visual primitives.",
+              "WARN: LAYOUT_MONOTONY_CONSECUTIVE (ch01, b03): >=3 consecutive beats share primitive='editorial_card', variant=None."
+            ],
+            "style_profile_applied": false,
+            "effective_visual_change_s": 4.5,
+            "rhythm_clamped_to_floor": false,
+            "elapsed_ms": 11.33,
+            "input_digest": "118fa65bcbb72e29"
+          },
+          "fidelity": {
+            "verified_facts": 0,
+            "total_facts": 4,
+            "fact_fidelity_pct": 0.0,
+            "grounded_charts": 0,
+            "total_charts": 0,
+            "chart_grounding_pass_rate_pct": null,
+            "chart_grounding_errors": [],
+            "fact_details": [
+              {
+                "id": "hist_138bce",
+                "category": "historical_date",
+                "matched": false,
+                "expected_tokens": [
+                  "138",
+                  "张骞",
+                  "大宛"
+                ]
+              },
+              {
+                "id": "hist_60bce",
+                "category": "historical_date",
+                "matched": false,
+                "expected_tokens": [
+                  "60",
+                  "西域都护府"
+                ]
+              },
+              {
+                "id": "hist_751ce",
+                "category": "historical_date",
+                "matched": false,
+                "expected_tokens": [
+                  "751",
+                  "怛罗斯"
+                ]
+              },
+              {
+                "id": "hist_1405_1433",
+                "category": "historical_date",
+                "matched": false,
+                "expected_tokens": [
+                  "1405",
+                  "1433",
+                  "郑和"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 4,
+            "exempt_evidence_doc_count": 0,
+            "containment_pass_count": 0,
+            "containment_pass_rate_pct": 0.0,
+            "mean_non_exempt_containment_pct": 86.22,
+            "max_non_exempt_containment_pct": 100.0
+          },
+          "human_checklist": {
+            "mean_score_5pt": 1.8,
+            "dimensions": {
+              "factual_accuracy": 1.0,
+              "visual_rhythm_pacing": 2.0,
+              "information_hierarchy": 2.0,
+              "spoken_naturalness": 3.0,
+              "citation_traceability": 1.0
+            }
+          }
+        }
+      }
+    },
+    {
+      "corpus_id": "03_social_science_lit",
+      "domain": "社科文献",
+      "arms": {
+        "knowflow_styled": {
+          "arm": "knowflow_styled",
+          "corpus_id": "03_social_science_lit",
+          "engineering": {
+            "stage2_compile_pass": true,
+            "stage3_compile_pass": true,
+            "end_to_end_pass": true,
+            "stage2_error_count": 0,
+            "stage3_error_count": 0,
+            "stage2_errors": [],
+            "stage3_errors": [],
+            "beat_count": 4,
+            "short_beat_violations": 0,
+            "layout_diversity_pass": true,
+            "layout_diversity_warnings": [],
+            "style_profile_applied": true,
+            "effective_visual_change_s": 3.5,
+            "rhythm_clamped_to_floor": true,
+            "elapsed_ms": 12.82,
+            "input_digest": "167d596db1055d5a"
+          },
+          "fidelity": {
+            "verified_facts": 5,
+            "total_facts": 5,
+            "fact_fidelity_pct": 100.0,
+            "grounded_charts": 1,
+            "total_charts": 1,
+            "chart_grounding_pass_rate_pct": 100.0,
+            "chart_grounding_errors": [],
+            "fact_details": [
+              {
+                "id": "soc_granovetter_1973",
+                "category": "citation",
+                "matched": true,
+                "expected_tokens": [
+                  "1973",
+                  "格兰诺维特"
+                ]
+              },
+              {
+                "id": "soc_weak_55",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "55%"
+                ]
+              },
+              {
+                "id": "soc_strong_17",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "17%"
+                ]
+              },
+              {
+                "id": "soc_dunbar_150",
+                "category": "numeric",
+                "matched": true,
+                "expected_tokens": [
+                  "150",
+                  "邓巴"
+                ]
+              },
+              {
+                "id": "soc_putnam_2000",
+                "category": "citation",
+                "matched": true,
+                "expected_tokens": [
+                  "2000",
+                  "帕特南"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 2,
+            "exempt_evidence_doc_count": 1,
+            "containment_pass_count": 2,
+            "containment_pass_rate_pct": 100.0,
+            "mean_non_exempt_containment_pct": 9.68,
+            "max_non_exempt_containment_pct": 19.35
+          },
+          "human_checklist": {
+            "mean_score_5pt": 4.6,
+            "dimensions": {
+              "factual_accuracy": 5.0,
+              "visual_rhythm_pacing": 4.0,
+              "information_hierarchy": 5.0,
+              "spoken_naturalness": 4.0,
+              "citation_traceability": 5.0
+            }
+          }
+        },
+        "naive_baseline": {
+          "arm": "naive_baseline",
+          "corpus_id": "03_social_science_lit",
+          "engineering": {
+            "stage2_compile_pass": false,
+            "stage3_compile_pass": false,
+            "end_to_end_pass": false,
+            "stage2_error_count": 1,
+            "stage3_error_count": 1,
+            "stage2_errors": [
+              "BEAT_TOO_SHORT (ch01, b01): est_dur_ms=1042ms < min=3500ms (at 4.8 chars/s [base=4.8, speed=1.0x], need >= 17 spoken chars). Expand beat, pass --allow-fast-beat, add `<!-- allow_fast: true -->`, or enable --auto-repair."
+            ],
+            "stage3_errors": [
+              "CONTAINMENT_TOO_HIGH (ch01, b01): editorial_card 3-gram containment=100.0% > 60% against beat.spoken. Distill bullets into concise non-redundant visual takeaways."
+            ],
+            "beat_count": 4,
+            "short_beat_violations": 1,
+            "layout_diversity_pass": false,
+            "layout_diversity_warnings": [
+              "WARN: LAYOUT_MONOTONY_DOMINANCE: primitive='editorial_card' accounts for 3/4 (75.0% > 50%) of episode beats; diversify visual primitives."
+            ],
+            "style_profile_applied": false,
+            "effective_visual_change_s": 4.5,
+            "rhythm_clamped_to_floor": false,
+            "elapsed_ms": 12.8,
+            "input_digest": "e918e8fde4bef52c"
+          },
+          "fidelity": {
+            "verified_facts": 0,
+            "total_facts": 5,
+            "fact_fidelity_pct": 0.0,
+            "grounded_charts": 0,
+            "total_charts": 1,
+            "chart_grounding_pass_rate_pct": 0.0,
+            "chart_grounding_errors": [
+              "DATA_CHART_VALUE_UNGROUNDED (ch01, b02): points[0] ('朋友推荐'=80.0) has no match in source_quotes within unit_scale=None and <=1% / 1-dp tolerance. Ground in source_quotes or set is_illustrative: true."
+            ],
+            "fact_details": [
+              {
+                "id": "soc_granovetter_1973",
+                "category": "citation",
+                "matched": false,
+                "expected_tokens": [
+                  "1973",
+                  "格兰诺维特"
+                ]
+              },
+              {
+                "id": "soc_weak_55",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "55%"
+                ]
+              },
+              {
+                "id": "soc_strong_17",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "17%"
+                ]
+              },
+              {
+                "id": "soc_dunbar_150",
+                "category": "numeric",
+                "matched": false,
+                "expected_tokens": [
+                  "150",
+                  "邓巴"
+                ]
+              },
+              {
+                "id": "soc_putnam_2000",
+                "category": "citation",
+                "matched": false,
+                "expected_tokens": [
+                  "2000",
+                  "帕特南"
+                ]
+              }
+            ]
+          },
+          "containment": {
+            "non_exempt_card_count": 3,
+            "exempt_evidence_doc_count": 0,
+            "containment_pass_count": 0,
+            "containment_pass_rate_pct": 0.0,
+            "mean_non_exempt_containment_pct": 100.0,
+            "max_non_exempt_containment_pct": 100.0
+          },
+          "human_checklist": {
+            "mean_score_5pt": 2.0,
+            "dimensions": {
+              "factual_accuracy": 2.0,
+              "visual_rhythm_pacing": 2.0,
+              "information_hierarchy": 2.0,
+              "spoken_naturalness": 3.0,
+              "citation_traceability": 1.0
+            }
+          }
+        }
+      }
+    }
+  ],
+  "aggregate": {
+    "knowflow_styled": {
+      "corpora_count": 3,
+      "stage2_compile_pass_rate_pct": 100.0,
+      "stage3_compile_pass_rate_pct": 100.0,
+      "end_to_end_pass_rate_pct": 100.0,
+      "total_short_beat_violations": 0,
+      "layout_diversity_pass_rate_pct": 100.0,
+      "verified_facts": 14,
+      "total_facts": 14,
+      "fact_fidelity_pct": 100.0,
+      "grounded_charts": 2,
+      "total_charts": 2,
+      "chart_grounding_pass_rate_pct": 100.0,
+      "containment_pass_rate_pct": 100.0,
+      "mean_non_exempt_containment_pct": 4.76,
+      "human_checklist_mean_5pt": 4.6
+    },
+    "naive_baseline": {
+      "corpora_count": 3,
+      "stage2_compile_pass_rate_pct": 0.0,
+      "stage3_compile_pass_rate_pct": 0.0,
+      "end_to_end_pass_rate_pct": 0.0,
+      "total_short_beat_violations": 3,
+      "layout_diversity_pass_rate_pct": 0.0,
+      "verified_facts": 0,
+      "total_facts": 14,
+      "fact_fidelity_pct": 0.0,
+      "grounded_charts": 0,
+      "total_charts": 2,
+      "chart_grounding_pass_rate_pct": 0.0,
+      "containment_pass_rate_pct": 0.0,
+      "mean_non_exempt_containment_pct": 95.41,
+      "human_checklist_mean_5pt": 1.93
+    }
+  }
+}

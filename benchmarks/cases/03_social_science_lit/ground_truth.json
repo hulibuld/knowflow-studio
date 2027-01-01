@@ -1,0 +1,49 @@
+{
+  "corpus_id": "03_social_science_lit",
+  "domain": "社科文献",
+  "facts": [
+    {
+      "id": "soc_granovetter_1973",
+      "category": "citation",
+      "expected_tokens": [
+        "1973",
+        "格兰诺维特"
+      ],
+      "description": "1973年格兰诺维特发表《弱连接的力量》"
+    },
+    {
+      "id": "soc_weak_55",
+      "category": "numeric",
+      "expected_tokens": [
+        "55%"
+      ],
+      "description": "超55%人际求职依赖弱连接"
+    },
+    {
+      "id": "soc_strong_17",
+      "category": "numeric",
+      "expected_tokens": [
+        "17%"
+      ],
+      "description": "依靠强连接比例不足17%"
+    },
+    {
+      "id": "soc_dunbar_150",
+      "category": "numeric",
+      "expected_tokens": [
+        "150",
+        "邓巴"
+      ],
+      "description": "邓巴数稳定社会关系上限约150人"
+    },
+    {
+      "id": "soc_putnam_2000",
+      "category": "citation",
+      "expected_tokens": [
+        "2000",
+        "帕特南"
+      ],
+      "description": "2000年帕特南《独自打保龄》提出桥接型社会资本"
+    }
+  ]
+}

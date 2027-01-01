@@ -1,0 +1,47 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: data_chart
+          chart_type: bar
+          title: 人际求职渠道占比对照
+          unit_label: "%"
+          is_illustrative: false
+          source_quotes:
+            - "在格兰诺维特针对波士顿地区专业技术与管理人员的求职样本中，通过人际关系找到工作的受访者里，超过55%依靠的是仅偶尔联系的弱连接，而依靠频繁互动强连接的比例不足17%。"
+          points:
+            - label: "弱连接"
+              value: 55
+            - label: "强连接"
+              value: 17
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: evidence_doc
+          source_title: Granovetter (1973)《弱连接的力量》
+          quote_body: "弱连接往往跨越不同社交圈层，承担着传递非冗余信息的“桥梁”功能。"
+          citation_note: Am. J. Sociol., 1973
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: split_compare
+          title: 个体上限与群体资本
+          left_heading: 邓巴数假说
+          left_items:
+            - 稳定社交上限约150人
+            - 受限于认知处理带宽
+          right_heading: 帕特南2000框架
+          right_items:
+            - 粘合型强化圈内认同
+            - 桥接型维系跨群体信任
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 社交带宽的均衡策略
+          bullets:
+            - 核心圈层维系深度互助
+            - 跨界熟人打开增量视野

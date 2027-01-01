@@ -1,0 +1,44 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 光伏很便宜
+          subtitle: 简介
+          bullets:
+            - 光伏很便宜
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: data_chart
+          chart_type: bar
+          title: 全球光伏成本对比
+          unit_label: USD/kWh
+          is_illustrative: false
+          source_quotes:
+            - "2010年全球公用事业规模太阳能光伏的加权平均平准化度电成本（LCOE）约为0.417美元/千瓦时；到2023年，这一数字已降至0.044美元/千瓦时，降幅达到89%。"
+          points:
+            - label: "2010年"
+              value: 0.95
+            - label: "2023年"
+              value: 0.12
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 产能扩张与普及
+          subtitle: 行业趋势
+          bullets:
+            - 太阳能组件价格随着产量增加而下降
+            - 很多工厂扩大了产能让光伏发电变得越来越常见
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 光伏重塑电力成本
+          bullets:
+            - 光伏已经成为全球最具经济竞争力的电源
+            - 正在持续重塑现代电力系统的成本结构与投资格局

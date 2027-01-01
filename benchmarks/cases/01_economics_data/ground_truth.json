@@ -1,0 +1,48 @@
+{
+  "corpus_id": "01_economics_data",
+  "domain": "经济数据",
+  "facts": [
+    {
+      "id": "econ_lcoe_2010",
+      "category": "numeric",
+      "expected_tokens": [
+        "0.417",
+        "2010"
+      ],
+      "description": "2010年全球光伏LCOE约0.417美元/千瓦时"
+    },
+    {
+      "id": "econ_lcoe_2023",
+      "category": "numeric",
+      "expected_tokens": [
+        "0.044",
+        "2023"
+      ],
+      "description": "2023年全球光伏LCOE降至0.044美元/千瓦时"
+    },
+    {
+      "id": "econ_drop_89",
+      "category": "numeric",
+      "expected_tokens": [
+        "89%"
+      ],
+      "description": "2010至2023年LCOE降幅约89%"
+    },
+    {
+      "id": "econ_gw_2023",
+      "category": "numeric",
+      "expected_tokens": [
+        "1419"
+      ],
+      "description": "2023年全球累计装机1419GW"
+    },
+    {
+      "id": "econ_swanson_20",
+      "category": "numeric",
+      "expected_tokens": [
+        "20%"
+      ],
+      "description": "斯旺森定律累计出货翻番降价约20%"
+    }
+  ]
+}

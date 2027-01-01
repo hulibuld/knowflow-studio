@@ -1,0 +1,48 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 光伏十年降本89%
+          subtitle: 能源平价转折点
+          bullets:
+            - 从高价示范迈向主力电源
+            - 规模制造与技术迭代共振
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: data_chart
+          chart_type: bar
+          title: 全球光伏LCOE十年变化
+          unit_label: USD/kWh
+          is_illustrative: false
+          source_quotes:
+            - "2010年全球公用事业规模太阳能光伏的加权平均平准化度电成本（LCOE）约为0.417美元/千瓦时；到2023年，这一数字已降至0.044美元/千瓦时，降幅达到89%。"
+          points:
+            - label: "2010年"
+              value: 0.417
+            - label: "2023年"
+              value: 0.044
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: split_compare
+          title: 规模曲线与效率突破
+          left_heading: 斯旺森定律
+          left_items:
+            - 累计出货翻番降价20%
+            - 2023累计装机1419GW
+          right_heading: 工艺演进
+          right_items:
+            - 硅片薄片化摊薄成本
+            - N型电池效率破25%
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: evidence_doc
+          source_title: IRENA 2024 发电成本报告
+          quote_body: "全球公用事业规模太阳能光伏的加权平均平准化度电成本，从2010年的0.417美元/千瓦时降至2023年的0.044美元/千瓦时。"
+          citation_note: IRENA RPGC, 2024

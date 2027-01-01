@@ -1,0 +1,44 @@
+{
+  "corpus_id": "02_history_timeline",
+  "domain": "历史时间线",
+  "facts": [
+    {
+      "id": "hist_138bce",
+      "category": "historical_date",
+      "expected_tokens": [
+        "138",
+        "张骞",
+        "大宛"
+      ],
+      "description": "公元前138年张骞出使西域抵达大宛"
+    },
+    {
+      "id": "hist_60bce",
+      "category": "historical_date",
+      "expected_tokens": [
+        "60",
+        "西域都护府"
+      ],
+      "description": "公元前60年西汉设立西域都护府"
+    },
+    {
+      "id": "hist_751ce",
+      "category": "historical_date",
+      "expected_tokens": [
+        "751",
+        "怛罗斯"
+      ],
+      "description": "公元751年怛罗斯之战与造纸术西传"
+    },
+    {
+      "id": "hist_1405_1433",
+      "category": "historical_date",
+      "expected_tokens": [
+        "1405",
+        "1433",
+        "郑和"
+      ],
+      "description": "1405至1433年郑和七下西洋"
+    }
+  ]
+}

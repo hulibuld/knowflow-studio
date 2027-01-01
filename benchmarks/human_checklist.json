@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "scale": "1-5",
+  "rater_count": 1,
+  "single_rater_limitation": true,
+  "methodology_note": "Structured 5-dimension checklist evaluated by a single rater (N=1) on fixed public corpora. Scores are subject to single-evaluator bias and do not constitute a statistically powered multi-rater user study; use alongside deterministic engineering/fidelity/containment metrics.",
+  "dimensions": [
+    "factual_accuracy",
+    "visual_rhythm_pacing",
+    "information_hierarchy",
+    "spoken_naturalness",
+    "citation_traceability"
+  ],
+  "ratings": {
+    "01_economics_data": {
+      "knowflow_styled": {
+        "factual_accuracy": 5,
+        "visual_rhythm_pacing": 4,
+        "information_hierarchy": 5,
+        "spoken_naturalness": 4,
+        "citation_traceability": 5
+      },
+      "naive_baseline": {
+        "factual_accuracy": 2,
+        "visual_rhythm_pacing": 2,
+        "information_hierarchy": 2,
+        "spoken_naturalness": 3,
+        "citation_traceability": 1
+      }
+    },
+    "02_history_timeline": {
+      "knowflow_styled": {
+        "factual_accuracy": 5,
+        "visual_rhythm_pacing": 4,
+        "information_hierarchy": 5,
+        "spoken_naturalness": 5,
+        "citation_traceability": 4
+      },
+      "naive_baseline": {
+        "factual_accuracy": 1,
+        "visual_rhythm_pacing": 2,
+        "information_hierarchy": 2,
+        "spoken_naturalness": 3,
+        "citation_traceability": 1
+      }
+    },
+    "03_social_science_lit": {
+      "knowflow_styled": {
+        "factual_accuracy": 5,
+        "visual_rhythm_pacing": 4,
+        "information_hierarchy": 5,
+        "spoken_naturalness": 4,
+        "citation_traceability": 5
+      },
+      "naive_baseline": {
+        "factual_accuracy": 2,
+        "visual_rhythm_pacing": 2,
+        "information_hierarchy": 2,
+        "spoken_naturalness": 3,
+        "citation_traceability": 1
+      }
+    }
+  }
+}

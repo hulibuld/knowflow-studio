@@ -1,0 +1,44 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 熟人很有用
+          subtitle: 导语
+          bullets:
+            - 熟人很有用
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: data_chart
+          chart_type: bar
+          title: 朋友求职比例
+          unit_label: "%"
+          is_illustrative: false
+          source_quotes:
+            - "在格兰诺维特针对波士顿地区专业技术与管理人员的求职样本中，通过人际关系找到工作的受访者里，超过55%依靠的是仅偶尔联系的弱连接，而依靠频繁互动强连接的比例不足17%。"
+          points:
+            - label: "朋友推荐"
+              value: 80
+            - label: "自主投递"
+              value: 20
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 社区参与下降
+          subtitle: 帕特南观点
+          bullets:
+            - 帕特南写了一本关于保龄球的书指出现代人参加社区活动变少了
+            - 所以彼此信任下降了
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 保持跨圈层弱连接
+          bullets:
+            - 保持跨圈层的弱连接并不意味着放弃深度关系
+            - 在有限认知带宽内为信息流动留出通道

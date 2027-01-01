@@ -1,0 +1,9 @@
+schema_version: '1.0'
+profile_name: knowflow_bench_editorial
+estimated_visual_change_s: 2.8
+clamped_visual_change_s: 3.5
+floor_min_visual_change_s: 3.5
+rhythm_clamped_to_floor: true
+camera_motion_style: mostly_static_slides
+color_palette_hint: editorial_light
+pacing_notes: Fast reference video clamped to 3.5s readability floor.

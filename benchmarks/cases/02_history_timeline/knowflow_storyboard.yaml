@@ -1,0 +1,48 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 张骞凿空西域
+          subtitle: 公元前138年起点
+          bullets:
+            - 抵达大宛打通中亚官道
+            - 开启汉代欧亚使节往来
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: timeline_cycle
+          title: 陆上丝路三大里程碑
+          nodes:
+            - label: "公元前138年"
+              title: 张骞出使
+              detail: 抵达大宛开拓官道
+            - label: "公元前60年"
+              title: 西域都护府
+              detail: 龟兹等城邦纳入管辖
+            - label: "公元751年"
+              title: 怛罗斯之战
+              detail: 造纸术经中亚西传
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: split_compare
+          title: 陆海通道演进对照
+          left_heading: 汉唐陆路
+          left_items:
+            - 绿洲城邦接力补给
+            - 丝绸与造纸术西传
+          right_heading: 明初海路
+          right_items:
+            - 1405至1433郑和七航
+            - 航迹直抵印度洋东非
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: evidence_doc
+          source_title: 丝绸之路文明交流史
+          quote_body: "公元前138年，汉武帝派遣张骞出使西域，历时十三年抵达大宛与大月氏，史称“凿空”。"
+          citation_note: 史记·大宛列传 / 汉书

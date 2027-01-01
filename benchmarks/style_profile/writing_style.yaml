@@ -1,0 +1,5 @@
+schema_version: '1.0'
+profile_name: knowflow_bench_editorial
+target_cps: 4.8
+avg_beat_duration_s: 5.5
+hook_style: data_contrast

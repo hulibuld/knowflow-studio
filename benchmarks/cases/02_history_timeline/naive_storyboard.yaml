@@ -1,0 +1,37 @@
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 丝路很长
+          subtitle: 概述
+          bullets:
+            - 丝路很长
+      - beat_id: b02
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 汉唐丝路事件
+          subtitle: 历史回顾
+          bullets:
+            - 公元前200年张骞出使西域后来公元前30年设立了西域都护府
+            - 公元800年发生了怛罗斯战役
+      - beat_id: b03
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 郑和下西洋
+          subtitle: 海上贸易
+          bullets:
+            - 明朝郑和在1500年左右下西洋带去了瓷器和丝绸促进了海外贸易交流
+      - beat_id: b04
+        primitive_min_dur_ms: 3500
+        payload:
+          primitive: editorial_card
+          title: 千年文明交流纽带
+          bullets:
+            - 回顾这条横跨千年的文明廊道从绿洲商旅到远洋宝船
+            - 丝绸之路始终是跨区域技术交流的关键纽带
