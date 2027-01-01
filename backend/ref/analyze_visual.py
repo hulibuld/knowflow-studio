@@ -312,6 +312,11 @@ class OpenAICompatVisionClient:
             raise RefVisualError("REF_INVALID_ARGUMENT", str(exc)) from exc
 
         parsed = urllib.parse.urlparse(raw_base)
+        if parsed.query or parsed.fragment:
+            raise RefVisualError(
+                "VLM_UNSAFE_ENDPOINT",
+                "VLM base_url must not contain query parameters or fragments.",
+            )
         self._is_loopback = (parsed.hostname or "").lower().rstrip(".") in ("localhost", "127.0.0.1", "::1")
         self.allow_local_http = bool(allow_local_http)
         try:
@@ -1223,7 +1228,15 @@ def analyze_visual_video(
             "OpenAICompatVisionClient requires KNOWFLOW_VLM_API_KEY or OPENAI_API_KEY for non-local endpoints.",
         )
 
-    # 2. Vision capability probe BEFORE heavy FFmpeg frame extraction
+    # 2. Zero-cost local ffmpeg presence check + ffprobe duration validation BEFORE any paid VLM probe
+    if not shutil.which("ffmpeg"):
+        raise RefVisualError(
+            "REF_FFMPEG_MISSING",
+            "Host `ffmpeg` not found in PATH; required for visual frame extraction.",
+        )
+    duration_s = probe_video_duration_s(src)
+
+    # 3. Vision capability probe BEFORE heavy FFmpeg scdet & frame extraction
     probe = client.probe_vision(cost_guard=guard)
     if not probe.supported:
         raise RefVisualError(
@@ -1231,8 +1244,7 @@ def analyze_visual_video(
             f"Configured VLM ({probe.provider}/{probe.model}) does not support Vision inputs: {probe.reason}",
         )
 
-    # 3. FFmpeg duration probe + scdet + uniform/scdet frame extraction in TemporaryDirectory
-    duration_s = probe_video_duration_s(src)
+    # 4. FFmpeg scdet + uniform/scdet frame extraction in TemporaryDirectory
     warnings: List[str] = []
     scdet_events, scdet_warn = detect_scdet_timestamps(src, threshold=sc_thresh)
     if scdet_warn:

@@ -349,9 +349,13 @@ class TestM23AnalyzeVisual(unittest.TestCase):
                 self.assertEqual(subproc_calls, 0)
                 self.assertFalse(out_prod.exists())
 
-                # 2. Unsupported Vision probe -> fails BEFORE FFmpeg extraction
+                # 2. Unsupported Vision probe -> fails BEFORE heavy FFmpeg scdet/frame extraction
                 out_unsup = base / "out_unsup"
-                with self.assertRaises(RefVisualError) as ctx2:
+                with (
+                    mock.patch("backend.ref.analyze_visual.shutil.which", return_value="/usr/bin/ffmpeg"),
+                    mock.patch("backend.ref.analyze_visual.probe_video_duration_s", return_value=10.0),
+                    self.assertRaises(RefVisualError) as ctx2,
+                ):
                     analyze_visual_video(
                         vid,
                         output_dir=out_unsup,
@@ -726,6 +730,48 @@ class TestM23AnalyzeVisual(unittest.TestCase):
             remaining = sorted(p.name for p in frames_dir.iterdir())
             self.assertEqual(remaining, ["README.txt", "frame_001_uniform_0ms.jpg"])
             self.assertEqual((frames_dir / "frame_001_uniform_0ms.jpg").read_bytes(), b"new1")
+
+
+
+
+    def test_external_review_batch2_probe_order_and_url_query_fragment(self) -> None:
+        # 1. P2: base_url with query or fragment rejected with VLM_UNSAFE_ENDPOINT
+        for bad_url in (
+            "https://api.openai.com/v1?foo=bar",
+            "https://api.openai.com/v1#frag",
+            "https://api.openai.com/v1?foo=bar#frag",
+        ):
+            with self.assertRaises(RefVisualError) as ctx_u:
+                OpenAICompatVisionClient(api_key="sk-test-123456", base_url=bad_url)
+            self.assertEqual(ctx_u.exception.code, "VLM_UNSAFE_ENDPOINT")
+
+        # 2. P2: corrupt video & missing ffmpeg/ffprobe fail BEFORE client.probe_vision() (probe_calls == 0)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            corrupt = root / "corrupt.mp4"
+            corrupt.write_bytes(b"NOT_A_VALID_MP4_FILE")
+
+            probe_calls = {"n": 0}
+
+            class _CountingClient(DevStubVisionClient):
+                def probe_vision(self, *, cost_guard=None):
+                    probe_calls["n"] += 1
+                    return super().probe_vision(cost_guard=cost_guard)
+
+            # Corrupt file -> REF_VIDEO_PROBE_FAILED with probe_calls == 0
+            with self.assertRaises(RefVisualError) as ctx_corrupt:
+                analyze_visual_video(corrupt, output_dir=root / "out_c", vlm_client=_CountingClient())
+            self.assertEqual(ctx_corrupt.exception.code, "REF_VIDEO_PROBE_FAILED")
+            self.assertEqual(probe_calls["n"], 0)
+
+            # Missing ffmpeg -> REF_FFMPEG_MISSING with probe_calls == 0
+            with (
+                mock.patch("backend.ref.analyze_visual.shutil.which", return_value=None),
+                self.assertRaises(RefVisualError) as ctx_no_ff,
+            ):
+                analyze_visual_video(corrupt, output_dir=root / "out_ff", vlm_client=_CountingClient())
+            self.assertEqual(ctx_no_ff.exception.code, "REF_FFMPEG_MISSING")
+            self.assertEqual(probe_calls["n"], 0)
 
 
 if __name__ == "__main__":
