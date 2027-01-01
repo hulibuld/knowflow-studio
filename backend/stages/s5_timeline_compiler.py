@@ -19,7 +19,7 @@ from backend.core.smartsub import (
     build_full_ass,
     build_full_srt,
 )
-from backend.core.span_align import SpanAlignInput, align_chapter_spans
+from backend.core.span_align import AlignedSpan, BeatTimelineSlot, SpanAlignInput, align_chapter_spans
 from backend.core.storage import (
     atomic_write_json,
     atomic_write_text,
@@ -106,7 +106,6 @@ def _compute_chapter_align_cache_key(
     provider_name: str,
     provider_model: str,
     language: str,
-    style_hash: str,
 ) -> str:
     spans_sig = [
         [sp.span_id, sp.beat_id, sp.display_text, sp.spoken_text]
@@ -124,7 +123,6 @@ def _compute_chapter_align_cache_key(
             "provider": provider_name,
             "model": provider_model,
             "language": language,
-            "style_hash": style_hash,
             "spans": spans_sig,
         }
     )
@@ -266,6 +264,15 @@ def compile_timeline_stage(
             "SyntheticDevAlignerAdapter is strictly dev-only and forbidden when --prod is enabled.",
         )
 
+    if prod and (
+        voice_manifest.provider == "edge_tts"
+        or any(ch.provider == "edge_tts" for ch in voice_manifest.chapters)
+    ):
+        raise TimelineStageError(
+            "EDGE_TTS_VOICE_FORBIDDEN_IN_PROD",
+            "Voice manifest contains dev-only edge_tts audio, which is forbidden when --prod is enabled.",
+        )
+
     if provider.name == "qwen3_aligner":
         api_url = (getattr(provider, "api_url", "") or "").strip()
         if not api_url:
@@ -310,7 +317,6 @@ def compile_timeline_stage(
             visual_min_by_id[sb_ch.chapter_id] = sum(b.primitive_min_dur_ms for b in sb_ch.beats)
 
     style = subtitle_style if subtitle_style is not None else load_subtitle_style()
-    style_hash = canonical_json_hash(style.model_dump(mode="json"))
 
     # Verify every WAV file's containment, non-symlink status, existence, and SHA-256 up front
     verified_wavs: Dict[str, Path] = {}
@@ -406,7 +412,6 @@ def compile_timeline_stage(
             provider_name=provider.name,
             provider_model=provider_model,
             language=language,
-            style_hash=style_hash,
         )
 
     # Pre-populate checkpoint_entries with still-valid chapters so editing ch01 + crashing never wipes ch02
@@ -435,22 +440,70 @@ def compile_timeline_stage(
 
         cached_pair = checkpoint_entries.get(ch_id)
         if cached_pair is not None and cached_pair[0] == cache_key:
-            ch_timeline = cached_pair[1]
-            compiled_chapters.append(ch_timeline)
-            # Ensure per-chapter .ass/.srt exist on disk (e.g. if deleted externally)
-            ch_ass_path = subtitles_dir / f"{ch_id}.ass"
-            ch_srt_path = subtitles_dir / f"{ch_id}.srt"
-            if not ch_ass_path.is_file():
-                atomic_write_text(
-                    ch_ass_path,
-                    build_chapter_ass(
-                        ch_timeline.subtitles,
-                        style,
-                        title=f"{script_artifact.job_id} - {ch_id}",
-                    ),
+            prior_tl = cached_pair[1]
+            # Re-render SmartSub cues locally from cached ASR timestamps so style changes cost $0 ASR
+            cached_beats = [
+                BeatTimelineSlot(
+                    beat_id=b.beat_id,
+                    min_start_ms=b.min_start_ms,
+                    max_end_ms=b.max_end_ms,
+                    slot_start_ms=b.slot_start_ms,
+                    slot_end_ms=b.slot_end_ms,
+                    slot_dur_ms=b.slot_dur_ms,
+                    start_frame=b.start_frame,
+                    end_frame=b.end_frame,
+                    frame_count=b.frame_count,
+                    breathing_tail_ms=b.breathing_tail_ms,
+                    breathing_tail_frames=b.breathing_tail_frames,
                 )
-            if not ch_srt_path.is_file():
-                atomic_write_text(ch_srt_path, build_chapter_srt(ch_timeline.subtitles))
+                for b in prior_tl.beats
+            ]
+            cached_spans = [
+                AlignedSpan(
+                    span_id=sp.span_id,
+                    beat_id=sp.beat_id,
+                    display_text=sp.display_text,
+                    align_ref_text=sp.align_ref_text,
+                    start_ms=sp.start_ms,
+                    end_ms=sp.end_ms,
+                    token_count=sp.token_count,
+                    interpolated_token_count=sp.interpolated_token_count,
+                )
+                for sp in prior_tl.aligned_spans
+            ]
+            cues, max_lines_by_beat, sub_warnings = build_chapter_smartsubs(
+                beats=cached_beats,
+                aligned_spans=cached_spans,
+                style=style,
+                chapter_slot_dur_ms=prior_tl.chapter_slot_dur_ms,
+            )
+            base_warnings = [
+                w for w in prior_tl.warnings if not w.startswith("SMARTSUB_ATOMIC_OVERFLOW_WARN:")
+            ]
+            ch_timeline = prior_tl.model_copy(
+                update={
+                    "beats": [
+                        b.model_copy(update={"max_subtitle_lines": max_lines_by_beat.get(b.beat_id, 1)})
+                        for b in prior_tl.beats
+                    ],
+                    "subtitles": cues,
+                    "warnings": base_warnings + list(sub_warnings),
+                }
+            )
+            atomic_write_text(
+                subtitles_dir / f"{ch_id}.ass",
+                build_chapter_ass(
+                    ch_timeline.subtitles,
+                    style,
+                    title=f"{script_artifact.job_id} - {ch_id}",
+                ),
+            )
+            atomic_write_text(
+                subtitles_dir / f"{ch_id}.srt",
+                build_chapter_srt(ch_timeline.subtitles),
+            )
+            compiled_chapters.append(ch_timeline)
+            checkpoint_entries[ch_id] = (cache_key, ch_timeline)
             if telemetry is not None:
                 telemetry.record_event("s5_chapter_cache_hit", {"chapter_id": ch_id})
             continue

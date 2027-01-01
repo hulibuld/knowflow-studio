@@ -88,6 +88,22 @@ def _default_http_transport(
         raise AsrError("ASR_TIMEOUT", f"Aligner request timed out after {timeout_s}s.") from exc
 
 
+def _validate_non_negative_float(name: str, value: float) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number, not bool: {value!r}")
+    v = float(value)
+    if not math.isfinite(v) or v < 0.0:
+        raise ValueError(f"{name} must be finite and >= 0, got {value!r}")
+    return v
+
+
+def _validate_positive_float(name: str, value: float) -> float:
+    v = _validate_non_negative_float(name, value)
+    if v <= 0.0:
+        raise ValueError(f"{name} must be > 0, got {value!r}")
+    return v
+
+
 def _estimate_wav_minutes(wav_path: Path) -> float:
     try:
         with wave.open(str(wav_path), "rb") as wf:
@@ -276,11 +292,13 @@ class Qwen3ForcedAlignerAdapter:
         )
         self.api_key = (raw_key or "").strip()
         self.model = (model or DEFAULT_QWEN_ALIGNER_MODEL).strip() or DEFAULT_QWEN_ALIGNER_MODEL
-        self.usd_per_min = max(0.0, float(usd_per_min))
+        self.usd_per_min = _validate_non_negative_float("usd_per_min", usd_per_min)
         self.cost_guard = cost_guard
-        self.timeout_s = max(1.0, float(timeout_s))
-        self.max_retries = max(0, int(max_retries))
-        self.backoff_s = max(0.0, float(backoff_s))
+        self.timeout_s = _validate_positive_float("timeout_s", timeout_s)
+        if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
+            raise ValueError(f"max_retries must be int >= 0, got {max_retries!r}")
+        self.max_retries = min(max_retries, 5)
+        self.backoff_s = _validate_non_negative_float("backoff_s", backoff_s)
         self._sleep_fn: Callable[[float], None] = sleep_fn
         self._transport: TransportFn = transport or self._default_urllib_transport
 

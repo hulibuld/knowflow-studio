@@ -13,9 +13,14 @@ from backend.schemas.timeline import ChapterTimelineSchema, SmartSubCueSchema
 # 1) Pure number with optional CJK unit or % (e.g., 2025年, 100元, 3倍, 34.9%, 1/3)
 # 2) ASCII alphanumeric words/models with internal punctuation (e.g., GPT-4, Qwen3-ForcedAligner-0.6B)
 # 3) Single non-whitespace character (CJK ideograph, punctuation, symbol)
+_UNIT_SUFFIX = (
+    r"(?:万亿|亿元|万元|千元|百元|km²|m²|cm²|mm²|%|℃|℉|°"
+    r"|[年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])"
+)
 _ATOM_RE = re.compile(
-    r"(?<![A-Za-z0-9])\d+(?:-\d+)+(?![℃℉°%年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])"
-    r"|(?<![A-Za-z0-9])[+-]?\d+(?:[./]\d+)*(?:%|[℃℉°年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])?"
+    r"(?<![A-Za-z0-9])\d{1,2}:\d{2}(?::\d{2})?(?!\d|[A-Za-z])"
+    r"|(?<![A-Za-z0-9])[+-]?\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?)+(?:(?:" + _UNIT_SUFFIX + r")|(?!\d|[A-Za-z]))"
+    r"|(?<![A-Za-z0-9])[+-]?\d+(?:[./]\d+)*(?:(?:" + _UNIT_SUFFIX + r")|(?!\d|[A-Za-z]))"
     r"|[A-Za-z0-9]+(?:[._/:\-+][A-Za-z0-9]+)*%?"
     r"|\S"
 )
@@ -47,7 +52,7 @@ def tokenize_atomic_units(text: str) -> List[str]:
         if m.start() > pos and raw_atoms:
             # Preserve single inter-word space before an ASCII/alnum token
             gap = clean[pos : m.start()]
-            if " " in gap and m.group(0)[0].isascii() and raw_atoms[-1][-1].isascii():
+            if " " in gap and ((m.group(0)[0].isascii() and raw_atoms[-1][-1].isascii()) or raw_atoms[-1] in _OPENING_PUNCT):
                 raw_atoms.append(" ")
         raw_atoms.append(m.group(0))
         pos = m.end()
@@ -63,21 +68,25 @@ def tokenize_atomic_units(text: str) -> List[str]:
         else:
             merged.append(tok)
 
-    # Bind opening punctuation to following atom when possible
+    # Fold all consecutive opening punctuation tokens onto the first following non-space atom
     final_atoms: List[str] = []
     i = 0
     while i < len(merged):
-        tok = merged[i]
-        if (
-            len(tok) == 1
-            and tok in _OPENING_PUNCT
-            and i + 1 < len(merged)
-            and merged[i + 1] != " "
-        ):
-            final_atoms.append(tok + merged[i + 1])
-            i += 2
+        if len(merged[i]) == 1 and merged[i] in _OPENING_PUNCT:
+            j = i
+            prefix_parts: List[str] = []
+            while j < len(merged) and len(merged[j]) == 1 and merged[j] in _OPENING_PUNCT:
+                prefix_parts.append(merged[j])
+                j += 1
+            prefix = "".join(prefix_parts)
+            if j < len(merged) and merged[j] != " ":
+                final_atoms.append(prefix + merged[j])
+                i = j + 1
+            else:
+                final_atoms.append(prefix)
+                i = j
         else:
-            final_atoms.append(tok)
+            final_atoms.append(merged[i])
             i += 1
 
     return final_atoms

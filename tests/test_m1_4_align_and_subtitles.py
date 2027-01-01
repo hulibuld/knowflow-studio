@@ -703,5 +703,103 @@ class TestStage5TimelineCompilerAndCLI(unittest.TestCase):
         self.assertEqual(len(b02_cues), 1)
         self.assertEqual((b02_cues[0].start_ms, b02_cues[0].end_ms), (3000, 3500))
 
+    def test_13_smartsub_range_compound_nested_punct_prod_edge_tts_init_and_style_cache(self) -> None:
+        # 1a) Year range with unit must not backtrack-split digits
+        atoms_yr = tokenize_atomic_units("这是2020-2025年数据增长")
+        self.assertIn("2020-2025年", atoms_yr)
+        lines_yr, ov_yr = wrap_atoms_into_lines(atoms_yr, max_chars_per_line=8)
+        self.assertTrue(ov_yr)
+        self.assertEqual(lines_yr, ["这是", "2020-2025年", "数据增长"])
+
+        # 1b) Compound multi-char units stay intact (万元, 亿元, m², km²)
+        self.assertIn("100.5万元", tokenize_atomic_units("总计达到100.5万元整"))
+        self.assertIn("3.2亿元", tokenize_atomic_units("营收3.2亿元左右"))
+        self.assertIn("120m²", tokenize_atomic_units("面积120m²或3.5km²"))
+        self.assertIn("3.5km²", tokenize_atomic_units("面积120m²或3.5km²"))
+        self.assertIn("4K", tokenize_atomic_units("支持4K超清"))
+
+        # 1c) Nested consecutive opening punctuation folds completely onto first content atom
+        atoms_nest = tokenize_atomic_units("引用（《史记》）原文")
+        self.assertIn("（《史", atoms_nest)
+        lines_nest, _ = wrap_atoms_into_lines(atoms_nest, max_chars_per_line=4)
+        self.assertFalse(any(ln.endswith(("（", "《")) for ln in lines_nest))
+
+        # 2) Qwen3ForcedAlignerAdapter.__init__ rejects inf/nan/bool and caps max_retries at 5
+        for kwargs in (
+            {"usd_per_min": float("inf")},
+            {"usd_per_min": float("nan")},
+            {"usd_per_min": True},
+            {"timeout_s": float("inf")},
+            {"timeout_s": 0.0},
+            {"timeout_s": False},
+            {"backoff_s": float("nan")},
+            {"max_retries": True},
+            {"max_retries": -1},
+        ):
+            with self.assertRaises(ValueError):
+                Qwen3ForcedAlignerAdapter(**kwargs)  # type: ignore[arg-type]
+        capped = Qwen3ForcedAlignerAdapter(max_retries=99)
+        self.assertEqual(capped.max_retries, 5)
+
+        # 3) --prod blocks upstream edge_tts voice manifest with zero side effects
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            script_path, voice_path, _ = _build_two_chapter_project(proj)
+            vm_raw = json.loads(voice_path.read_text(encoding="utf-8"))
+            vm_raw["provider"] = "edge_tts"
+            vm_raw["chapters"][0]["provider"] = "edge_tts"
+            voice_path.write_text(json.dumps(vm_raw, ensure_ascii=False), encoding="utf-8")
+
+            class _ProdFakeProvider:
+                name = "qwen3_aligner"
+                model = "test-model"
+                api_url = _mk_url("https", "align.example.com", "/align")
+                allow_local_http = False
+                def align_chapter(self, *args, **kwargs):
+                    raise AssertionError("ASR must not be called when edge_tts is blocked in --prod")
+
+            with self.assertRaises(TimelineStageError) as ctx:
+                compile_timeline_file(
+                    script_path,
+                    voice_manifest_path=voice_path,
+                    prod=True,
+                    provider_override=_ProdFakeProvider(),
+                )
+            self.assertEqual(ctx.exception.code, "EDGE_TTS_VOICE_FORBIDDEN_IN_PROD")
+            self.assertFalse((proj / "subtitles").exists())
+
+        # 4) Changing subtitle_style reuses ASR alignment cache (0 extra ASR calls) and rewrites .ass/.srt
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            script_path, voice_path, _ = _build_two_chapter_project(proj)
+            calls = {"n": 0}
+            inner = SyntheticDevAlignerAdapter()
+
+            class _CountingAligner:
+                name = "synthetic_dev"
+                model = "synthetic-dev"
+                def align_chapter(self, wav_path, align_ref_text, *, language="zh", prod=False):
+                    calls["n"] += 1
+                    return inner.align_chapter(wav_path, align_ref_text, language=language, prod=prod)
+
+            counter = _CountingAligner()
+            style1 = proj / "style1.json"
+            style1.write_text(json.dumps({"font_size_px": 48, "max_chars_per_line": 16}), encoding="utf-8")
+            compile_timeline_file(
+                script_path, voice_manifest_path=voice_path, subtitle_style_path=style1, provider_override=counter
+            )
+            self.assertEqual(calls["n"], 2)
+            ass1 = (proj / "subtitles" / "ch01.ass").read_text(encoding="utf-8")
+            self.assertIn(",48,", ass1)
+
+            style2 = proj / "style2.json"
+            style2.write_text(json.dumps({"font_size_px": 64, "max_chars_per_line": 8}), encoding="utf-8")
+            compile_timeline_file(
+                script_path, voice_manifest_path=voice_path, subtitle_style_path=style2, provider_override=counter
+            )
+            self.assertEqual(calls["n"], 2)  # Zero extra ASR calls!
+            ass2 = (proj / "subtitles" / "ch01.ass").read_text(encoding="utf-8")
+            self.assertIn(",64,", ass2)
+
 if __name__ == "__main__":
     unittest.main()
