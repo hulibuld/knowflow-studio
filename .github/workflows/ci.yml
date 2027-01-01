@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-full-suite:
+    name: Linux Full Suite (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Sync core + dev dependencies
+        run: uv sync --python ${{ matrix.python-version }} --extra dev
+
+      - name: Quickstart 4-step smoke (setup -> doctor -> run --demo)
+        run: |
+          uv run knowflow setup --skip-render --skip-fonts
+          uv run knowflow doctor --json > /tmp/doctor.json || true
+          uv run python -c 'import json; rep = json.load(open("/tmp/doctor.json")); assert rep["ffmpeg"]["available"] and rep["ffmpeg"]["smoke_encode_passed"], rep["ffmpeg"]; assert rep["cache"]["audio_ok"], rep["cache"]; print("doctor smoke OK:", rep["ffmpeg"]["version_line"])'
+          uv run knowflow run --demo --job-dir ./jobs/ci_demo --json
+
+      - name: Run full unit test suite (M0-M3)
+        run: uv run python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Verify deterministic 3-domain benchmark harness
+        run: |
+          uv run python -m benchmarks.run_benchmark --output-dir ./jobs/ci_bench --json > /tmp/ci_bench.json
+          uv run python -c 'import json, pathlib; out = json.load(open("/tmp/ci_bench.json")); assert out["ok"] is True; assert pathlib.Path("./jobs/ci_bench/benchmark_report.md").is_file(); assert pathlib.Path("./jobs/ci_bench/benchmark_report.json").is_file(); print("benchmark CI OK")'
+
+  macos-smoke:
+    name: macOS M2-M3 & Symlink Verification
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Sync core + dev dependencies
+        run: uv sync --python 3.12 --extra dev
+
+      - name: Run M2 and M3 test suites on native macOS
+        run: uv run python -m unittest discover -s tests -p "test_m[23]_*.py" -v
+
+  windows-cross-platform:
+    name: Windows Agent Skill & Hygiene Verification
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Sync core + dev dependencies
+        run: uv sync --python 3.12 --extra dev
+
+      - name: Run M3 Agent Skill & OSS Hygiene tests on native Windows
+        run: uv run python -m unittest tests.test_m3_1_agent_skill tests.test_m3_2_oss_release_hygiene -v
