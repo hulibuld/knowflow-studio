@@ -24,12 +24,13 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Tuple
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from backend import __version__
 from backend.core.security import build_default_scrubber
@@ -49,7 +50,87 @@ _JOB_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _CHAPTER_ID_RE = re.compile(r"\Ach[0-9]{2,4}\Z")
 _RANGE_RE = re.compile(r"\Abytes=(\d*)-(\d*)\Z")
 _MAX_BODY_BYTES = 16 * 1024
+_MAX_TEXT_EDIT_BYTES = 256 * 1024
+_MAX_ASSET_UPLOAD_BYTES = 25 * 1024 * 1024
 _MAX_LOG_LINES = 500
+_ASSET_NAME_RE = re.compile(r"\A[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9._\-\u4e00-\u9fff]{0,119}\Z")
+_ALLOWED_ASSET_EXTS = frozenset({
+    ".mp4", ".mov", ".webm", ".mkv",
+    ".png", ".jpg", ".jpeg", ".webp", ".gif",
+    ".txt", ".md", ".yaml", ".yml", ".json", ".srt", ".ass", ".pdf",
+    ".wav", ".mp3", ".m4a",
+})
+
+_STARTER_SCRIPT_TMPL = """---
+title: "{title}"
+topic: "{topic}"
+audience: "大众科普读者"
+---
+
+## [ch01] 开场引入：为什么这件事值得关注？
+
+[beat:b01] 你有没有想过，{topic}背后其实藏着一个非常直观的底层原理？
+[beat:b02] 今天我们用不到两分钟，把最核心的逻辑拆开讲透。
+
+## [ch02] 核心拆解：三步看懂关键机制
+
+[beat:b03] 第一步，先看输入条件如何触发变化；第二步，观察中间放大过程。
+[beat:b04] 记住这个模型，以后遇到类似现象你一眼就能看明白。
+"""
+
+_STARTER_STORYBOARD_TMPL = """schema_version: "1.0"
+chapters:
+  - chapter_id: ch01
+    beats:
+      - beat_id: b01
+        primitive: editorial_card
+        payload:
+          primitive: editorial_card
+          title: "{title_short}"
+          subtitle: "两分钟讲透核心原理"
+          bullets:
+            - "现象直观，但底层机制常被忽略"
+            - "拆解关键变量，建立清晰心智模型"
+      - beat_id: b02
+        primitive: timeline_cycle
+        payload:
+          primitive: timeline_cycle
+          title: "三步理解完整链路"
+          nodes:
+            - label: "01"
+              title: "触发条件"
+              detail: "识别最关键的输入信号"
+            - label: "02"
+              title: "核心转换"
+              detail: "看懂中间发生了什么"
+            - label: "03"
+              title: "结果呈现"
+              detail: "验证日常可见的现象"
+  - chapter_id: ch02
+    beats:
+      - beat_id: b03
+        primitive: split_compare
+        payload:
+          primitive: split_compare
+          title: "常见直觉 vs 科学真相"
+          left_heading: "常见误区"
+          right_heading: "真实机制"
+          left_items:
+            - "只看表面结果"
+            - "忽略时间与尺度"
+          right_items:
+            - "先找核心驱动力"
+            - "用结构化证据验证"
+      - beat_id: b04
+        primitive: editorial_card
+        payload:
+          primitive: editorial_card
+          title: "一句话带走总结"
+          subtitle: "下次看到同类问题直接套用"
+          bullets:
+            - "先定位触发因素，再追踪变化路径"
+            - "欢迎在评论区留下你想看的下一个主题"
+"""
 
 _MACOS_SYSTEM_ROOT_SYMLINKS: Dict[str, Tuple[str, ...]] = {
     "/tmp": ("private/tmp", "/private/tmp"),
@@ -332,10 +413,21 @@ class ConsoleState:
         summary = _summarize_job(job_id, job_dir, readonly_example=readonly)
         qa = _safe_read_json(job_dir / "qa_report.json")
         export_manifest = _safe_read_json(job_dir / "06_export_manifest.json")
+        texts: Dict[str, str] = {}
+        for key, fname in (("script_text", "02_script.md"), ("storyboard_text", "03_storyboard.yaml")):
+            fpath = job_dir / fname
+            if fpath.is_file() and not _has_user_symlink(fpath):
+                try:
+                    texts[key] = fpath.read_bytes()[:131072].decode("utf-8-sig", errors="replace")
+                except OSError:
+                    texts[key] = ""
+            else:
+                texts[key] = ""
         return {
             **summary,
             "qa_report": qa,
             "export_manifest": export_manifest,
+            **texts,
         }
 
     def _append_log(self, job_id: str, level: str, text: str) -> None:
@@ -501,6 +593,262 @@ class ConsoleState:
             "chapter": chapter,
         }
 
+    def create_job(self, *, job_id: str, title: str, topic: str) -> Tuple[int, Dict[str, Any]]:
+        job_id = job_id.strip()
+        if not _JOB_ID_RE.match(job_id) or job_id == "first_3min_video":
+            return 400, {"ok": False, "error_code": "INVALID_JOB_ID", "message": "项目 ID 只能包含字母、数字、下划线或短横线。"}
+        self.jobs_root.mkdir(parents=True, exist_ok=True)
+        if _has_user_symlink(self.jobs_root):
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "jobs 目录不允许软链接。"}
+        target = self.jobs_root / job_id
+        if target.exists() or target.is_symlink():
+            return 409, {"ok": False, "error_code": "JOB_EXISTS", "message": f"项目已存在：{job_id}"}
+        clean_title = (title or job_id).replace("\\", "").replace('"', "").replace("\r", " ").replace("\n", " ").strip()[:40] or job_id
+        clean_topic = (topic or clean_title).replace("\\", "").replace('"', "").replace("\r", " ").replace("\n", " ").strip()[:80] or clean_title
+        title_short = clean_title[:14]
+        target.mkdir(parents=True, exist_ok=False)
+        (target / "assets").mkdir(exist_ok=True)
+        (target / "02_script.md").write_text(
+            _STARTER_SCRIPT_TMPL.format(title=clean_title, topic=clean_topic),
+            encoding="utf-8",
+        )
+        (target / "03_storyboard.yaml").write_text(
+            _STARTER_STORYBOARD_TMPL.format(title_short=title_short),
+            encoding="utf-8",
+        )
+        return 201, {"ok": True, "job": _summarize_job(job_id, target, readonly_example=False)}
+
+    def list_job_files(self, job_id: str) -> Optional[List[Dict[str, Any]]]:
+        job_dir, _ = self.resolve_job_dir(job_id)
+        if job_dir is None:
+            return None
+        files: List[Dict[str, Any]] = []
+        base_resolved = job_dir.resolve()
+        for cand in sorted(job_dir.rglob("*")):
+            if len(files) >= 120:
+                break
+            if not cand.is_file() or _has_user_symlink(cand):
+                continue
+            try:
+                rel = cand.resolve().relative_to(base_resolved)
+            except ValueError:
+                continue
+            if any(p.startswith(".") for p in rel.parts):
+                continue
+            rel_str = rel.as_posix()
+            ext = cand.suffix.lower()
+            if rel_str == "final.mp4" or (rel.parts[0] == "chapters" and ext == ".mp4"):
+                cat = "video"
+            elif ext in (".srt", ".ass"):
+                cat = "subtitles"
+            elif rel.parts[0] == "assets":
+                cat = "assets"
+            elif rel.parts[0] == "audio" or ext in (".wav", ".mp3", ".m4a"):
+                cat = "audio"
+            elif ext in (".md", ".yaml", ".yml", ".json"):
+                cat = "scripts"
+            else:
+                cat = "other"
+            try:
+                st = cand.stat()
+                size = st.st_size
+                mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except OSError:
+                continue
+            files.append({
+                "rel_path": rel_str,
+                "name": cand.name,
+                "category": cat,
+                "size_bytes": size,
+                "updated_at": mtime,
+                "url": f"/api/jobs/{job_id}/file/{rel_str}",
+            })
+        return files
+
+    def save_job_text(self, job_id: str, filename: str, content: str) -> Tuple[int, Dict[str, Any]]:
+        if filename not in ("02_script.md", "03_storyboard.yaml"):
+            return 400, {"ok": False, "error_code": "INVALID_FILE", "message": "仅允许编辑 02_script.md 或 03_storyboard.yaml。"}
+        job_dir, readonly_ex = self.resolve_job_dir(job_id)
+        if job_dir is None:
+            return 404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"项目不存在：{job_id}"}
+        if readonly_ex:
+            return 400, {"ok": False, "error_code": "READONLY_EXAMPLE", "message": "内置示例项目为只读，请先新建一个自己的项目。"}
+        target = job_dir / filename
+        if _has_user_symlink(target):
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "目标文件不允许软链接。"}
+        raw = content.encode("utf-8")
+        if len(raw) > _MAX_TEXT_EDIT_BYTES:
+            return 413, {"ok": False, "error_code": "PAYLOAD_TOO_LARGE", "message": "文本过大（上限 256KB）。"}
+        tmp = job_dir / f".{filename}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
+        tmp.write_bytes(raw)
+        tmp.replace(target)
+        return 200, {"ok": True, "filename": filename, "size_bytes": len(raw)}
+
+    def save_job_asset(self, job_id: str, filename: str, data: bytes) -> Tuple[int, Dict[str, Any]]:
+        job_dir, readonly_ex = self.resolve_job_dir(job_id)
+        if job_dir is None:
+            return 404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"项目不存在：{job_id}"}
+        if readonly_ex:
+            return 400, {"ok": False, "error_code": "READONLY_EXAMPLE", "message": "内置示例项目为只读，请先新建一个自己的项目。"}
+        raw_stripped = filename.strip()
+        clean_name = Path(raw_stripped).name
+        if "/" in raw_stripped or "\\" in raw_stripped or clean_name != raw_stripped or not _ASSET_NAME_RE.match(clean_name):
+            return 400, {"ok": False, "error_code": "INVALID_FILENAME", "message": "文件名不合法（仅支持中英文、数字、点、下划线、短横线）。"}
+        ext = Path(clean_name).suffix.lower()
+        if ext not in _ALLOWED_ASSET_EXTS:
+            return 400, {"ok": False, "error_code": "UNSUPPORTED_FILE_TYPE", "message": f"不支持的素材格式：{ext or '(无后缀)'}"}
+        if len(data) > _MAX_ASSET_UPLOAD_BYTES:
+            return 413, {"ok": False, "error_code": "PAYLOAD_TOO_LARGE", "message": "单个素材上限 25MB。"}
+        assets_dir = job_dir / "assets"
+        if assets_dir.is_symlink() or _has_user_symlink(assets_dir):
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "assets 目录不允许软链接。"}
+        assets_dir.mkdir(exist_ok=True)
+        target = assets_dir / clean_name
+        if target.is_symlink() or _has_user_symlink(target):
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "目标文件不允许软链接。"}
+        tmp = assets_dir / f".upload.{os.getpid()}.{uuid.uuid4().hex}"
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        return 201, {
+            "ok": True,
+            "asset": {
+                "name": clean_name,
+                "rel_path": f"assets/{clean_name}",
+                "size_bytes": len(data),
+                "url": f"/api/jobs/{job_id}/file/assets/{clean_name}",
+            },
+        }
+
+    def delete_job_asset(self, job_id: str, filename: str) -> Tuple[int, Dict[str, Any]]:
+        job_dir, readonly_ex = self.resolve_job_dir(job_id)
+        if job_dir is None:
+            return 404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"项目不存在：{job_id}"}
+        if readonly_ex:
+            return 400, {"ok": False, "error_code": "READONLY_EXAMPLE", "message": "内置示例项目为只读。"}
+        clean_name = Path(filename).name.strip()
+        if not _ASSET_NAME_RE.match(clean_name) or clean_name != filename:
+            return 400, {"ok": False, "error_code": "INVALID_FILENAME", "message": "文件名不合法。"}
+        assets_dir = job_dir / "assets"
+        target = assets_dir / clean_name
+        if _has_user_symlink(assets_dir) or _has_user_symlink(target):
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "不允许操作软链接。"}
+        if not target.is_file():
+            return 404, {"ok": False, "error_code": "NOT_FOUND", "message": "素材不存在。"}
+        try:
+            target.resolve().relative_to(assets_dir.resolve())
+        except ValueError:
+            return 403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "路径越界。"}
+        target.unlink()
+        return 200, {"ok": True, "deleted": clean_name}
+
+    def start_run(self, job_id: str, *, mode: str = "demo") -> Tuple[int, Dict[str, Any]]:
+        job_dir, readonly_ex = self.resolve_job_dir(job_id)
+        if job_dir is None:
+            return 404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"项目不存在：{job_id}"}
+        if readonly_ex:
+            return 400, {"ok": False, "error_code": "READONLY_EXAMPLE", "message": "内置示例项目为只读，请先新建自己的项目。"}
+        if mode not in ("demo", "prod"):
+            return 400, {"ok": False, "error_code": "INVALID_MODE", "message": "mode 必须为 demo 或 prod。"}
+        with self._lock:
+            if self._active_task is not None and self._active_task.get("status") == "running":
+                return 409, {
+                    "ok": False,
+                    "error_code": "TASK_ALREADY_RUNNING",
+                    "message": f"当前已有任务运行中：{self._active_task.get('job_id')}",
+                    "active_task": dict(self._active_task),
+                }
+            started_at = _utc_now_iso()
+            meta: Dict[str, Any] = {
+                "status": "running",
+                "job_id": job_id,
+                "chapter": "ALL",
+                "started_at": started_at,
+                "finished_at": None,
+                "exit_code": None,
+                "error_code": None,
+            }
+            self._active_task = meta
+            self._task_meta[job_id] = dict(meta)
+
+        cmd: List[str] = [
+            self.python_exe,
+            "-m",
+            "backend.cli.main",
+            "run",
+            "--job-dir",
+            str(job_dir),
+            "--demo" if mode == "demo" else "--prod",
+            "--json",
+        ]
+        self._append_log(job_id, "INFO", f"开始生成完整视频（模式：{mode}）...")
+
+        def _worker() -> None:
+            env = dict(os.environ)
+            env["PYTHONUTF8"] = "1"
+            env["PYTHONIOENCODING"] = "utf-8"
+            env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+            rc = 1
+            err_code: Optional[str] = None
+            stdout_lines: List[str] = []
+            try:
+                with subprocess.Popen(
+                    cmd,
+                    cwd=str(REPO_ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                    shell=False,
+                ) as proc:
+                    assert proc.stdout is not None
+                    for raw_line in proc.stdout:
+                        line = raw_line.rstrip("\r\n")
+                        if line:
+                            stdout_lines.append(line)
+                            self._append_log(job_id, "INFO", line)
+                    rc = proc.wait()
+            except Exception as exc:
+                err_code = "SUBPROCESS_ERROR"
+                self._append_log(job_id, "ERROR", f"生成进程启动失败：{exc}")
+
+            if rc != 0 and stdout_lines:
+                for ln in reversed(stdout_lines):
+                    try:
+                        parsed = json.loads(ln)
+                        if isinstance(parsed, dict) and parsed.get("error_code"):
+                            err_code = str(parsed["error_code"])
+                            break
+                    except ValueError:
+                        pass
+                err_code = err_code or "CLI_EXECUTION_ERROR"
+
+            status = "succeeded" if rc == 0 else "failed"
+            self._append_log(
+                job_id,
+                "PASS" if rc == 0 else "ERROR",
+                f"视频生成{'完成' if rc == 0 else '失败'} (exit_code={rc}" + (f", error_code={err_code})" if err_code else ")"),
+            )
+            with self._lock:
+                finished = _utc_now_iso()
+                final_meta = {
+                    "status": status,
+                    "job_id": job_id,
+                    "chapter": "ALL",
+                    "started_at": started_at,
+                    "finished_at": finished,
+                    "exit_code": rc,
+                    "error_code": err_code,
+                }
+                self._task_meta[job_id] = final_meta
+                if self._active_task is meta:
+                    self._active_task = None
+
+        t = threading.Thread(target=_worker, name=f"run-{job_id}", daemon=True)
+        t.start()
+        return 202, {"ok": True, "status": "running", "job_id": job_id, "mode": mode}
+
 
 def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
     class ConsoleRequestHandler(BaseHTTPRequestHandler):
@@ -532,8 +880,8 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
             self.send_response(HTTPStatus.NO_CONTENT)
             if origin:
                 self.send_header("Access-Control-Allow-Origin", origin)
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Filename")
                 self.send_header("Vary", "Origin")
             self.end_headers()
 
@@ -562,8 +910,18 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(200, {"ok": True, "manifests": state.list_manifests()})
                 return
 
+            # /api/jobs/<job_id>/file/<rel_path>
+            m_file = re.match(r"\A/api/jobs/([^/]+)/file/(.+)\Z", path)
+            if m_file:
+                job_id, rel_path = m_file.group(1), m_file.group(2)
+                if not _JOB_ID_RE.match(job_id):
+                    self._send_json(400, {"ok": False, "error_code": "INVALID_JOB_ID", "message": "Invalid job_id."})
+                    return
+                self._serve_job_file(job_id, rel_path, download=(parse_qs(parsed.query or "").get("download") == ["1"]))
+                return
+
             # /api/jobs/<job_id>/<subresource>
-            m = re.match(r"\A/api/jobs/([^/]+)/(detail|logs|video)\Z", path)
+            m = re.match(r"\A/api/jobs/([^/]+)/(detail|logs|video|files)\Z", path)
             if m:
                 job_id, sub = m.group(1), m.group(2)
                 if not _JOB_ID_RE.match(job_id):
@@ -586,6 +944,13 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                 if sub == "video":
                     self._serve_video(job_id)
                     return
+                if sub == "files":
+                    flist = state.list_job_files(job_id)
+                    if flist is None:
+                        self._send_json(404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"Job not found: {job_id}"})
+                    else:
+                        self._send_json(200, {"ok": True, "files": flist})
+                    return
 
             if path.startswith("/api/"):
                 self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Unknown API endpoint: {path}"})
@@ -601,6 +966,67 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
 
             parsed = urlparse(self.path)
             path = unquote(parsed.path)
+
+            if path == "/api/jobs":
+                body = self._read_json_body(_MAX_BODY_BYTES)
+                if body is None:
+                    return
+                jid = body.get("job_id")
+                title = body.get("title", "")
+                topic = body.get("topic", "")
+                if not isinstance(jid, str) or not isinstance(title, str) or not isinstance(topic, str):
+                    self._send_json(400, {"ok": False, "error_code": "INVALID_BODY", "message": "字段类型错误。"})
+                    return
+                st, resp = state.create_job(job_id=jid, title=title, topic=topic)
+                self._send_json(st, resp)
+                return
+
+            m_up = re.match(r"\A/api/jobs/([^/]+)/assets\Z", path)
+            if m_up:
+                job_id = m_up.group(1)
+                raw_fname = unquote(self.headers.get("X-Filename") or "").strip()
+                try:
+                    clen = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error_code": "INVALID_BODY", "message": "Invalid Content-Length."})
+                    return
+                if clen <= 0 or clen > _MAX_ASSET_UPLOAD_BYTES:
+                    self._send_json(413, {"ok": False, "error_code": "PAYLOAD_TOO_LARGE", "message": "文件大小超出限制（1B~25MB）。"})
+                    return
+                data = self.rfile.read(clen)
+                st, resp = state.save_job_asset(job_id, raw_fname, data)
+                self._send_json(st, resp)
+                return
+
+            m_txt = re.match(r"\A/api/jobs/([^/]+)/(script|storyboard)\Z", path)
+            if m_txt:
+                job_id, kind = m_txt.group(1), m_txt.group(2)
+                body = self._read_json_body(_MAX_TEXT_EDIT_BYTES)
+                if body is None:
+                    return
+                content = body.get("content")
+                if not isinstance(content, str):
+                    self._send_json(400, {"ok": False, "error_code": "INVALID_BODY", "message": "`content` 必须是字符串。"})
+                    return
+                fname = "02_script.md" if kind == "script" else "03_storyboard.yaml"
+                st, resp = state.save_job_text(job_id, fname, content)
+                self._send_json(st, resp)
+                return
+
+            m_run = re.match(r"\A/api/jobs/([^/]+)/run\Z", path)
+            if m_run:
+                job_id = m_run.group(1)
+                body = self._read_json_body(_MAX_BODY_BYTES)
+                if body is None:
+                    return
+                mode = body.get("mode", "demo")
+                if not isinstance(mode, str):
+                    self._send_json(400, {"ok": False, "error_code": "INVALID_MODE", "message": "`mode` 必须是字符串。"})
+                    return
+                st, resp = state.start_run(job_id, mode=mode)
+                self._send_json(st, resp)
+                return
+
             m = re.match(r"\A/api/jobs/([^/]+)/retake\Z", path)
             if not m:
                 self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Unknown POST endpoint: {path}"})
@@ -654,6 +1080,86 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                 force=parsed_flags["force"],
             )
             self._send_json(status, resp)
+
+        def _read_json_body(self, max_bytes: int) -> Optional[Dict[str, Any]]:
+            try:
+                content_len = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                self._send_json(400, {"ok": False, "error_code": "INVALID_BODY", "message": "Invalid Content-Length."})
+                return None
+            if content_len < 0 or content_len > max_bytes:
+                self._send_json(413, {"ok": False, "error_code": "PAYLOAD_TOO_LARGE", "message": "Request body too large."})
+                return None
+            raw = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._send_json(400, {"ok": False, "error_code": "INVALID_JSON", "message": "Request body must be valid JSON."})
+                return None
+            if not isinstance(body, dict):
+                self._send_json(400, {"ok": False, "error_code": "INVALID_JSON", "message": "JSON body must be an object."})
+                return None
+            return body
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            origin = self.headers.get("Origin")
+            if origin is not None and not _is_loopback_origin(origin):
+                self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_ORIGIN", "message": "Cross-origin DELETE rejected."})
+                return
+            parsed = urlparse(self.path)
+            path = unquote(parsed.path)
+            m_del = re.match(r"\A/api/jobs/([^/]+)/assets/([^/]+)\Z", path)
+            if not m_del:
+                self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Unknown DELETE endpoint: {path}"})
+                return
+            st, resp = state.delete_job_asset(m_del.group(1), m_del.group(2))
+            self._send_json(st, resp)
+
+        def _serve_job_file(self, job_id: str, rel_path: str, *, download: bool = False) -> None:
+            rel_parts = Path(rel_path).parts
+            if "\x00" in rel_path or "\\" in rel_path or ".." in rel_parts or any(p.startswith(".") for p in rel_parts):
+                self._send_json(400, {"ok": False, "error_code": "INVALID_PATH", "message": "Invalid file path."})
+                return
+            job_dir, _ = state.resolve_job_dir(job_id)
+            if job_dir is None:
+                self._send_json(404, {"ok": False, "error_code": "JOB_NOT_FOUND", "message": f"Job not found: {job_id}"})
+                return
+            cand = job_dir / rel_path
+            if _has_user_symlink(cand):
+                self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "Symlink not allowed."})
+                return
+            try:
+                cand.resolve().relative_to(job_dir.resolve())
+            except ValueError:
+                self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "Path escapes job root."})
+                return
+            if not cand.is_file():
+                self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": "File not found."})
+                return
+            ctype, _ = mimetypes.guess_type(str(cand))
+            if cand.suffix.lower() in (".md", ".yaml", ".yml", ".srt", ".ass", ".txt"):
+                ctype = "text/plain; charset=utf-8"
+            elif cand.suffix.lower() in (".html", ".htm", ".svg"):
+                ctype = "application/octet-stream"
+            size = cand.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            if download or cand.suffix.lower() in (".html", ".htm", ".svg"):
+                safe_dl = re.sub(r'[^A-Za-z0-9._\-]', "_", cand.name) or "download"
+                self.send_header("Content-Disposition", f'attachment; filename="{safe_dl}"')
+            self.end_headers()
+            with cand.open("rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                    except BrokenPipeError:
+                        break
 
         def _serve_video(self, job_id: str) -> None:
             job_dir, _ = state.resolve_job_dir(job_id)

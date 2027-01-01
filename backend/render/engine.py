@@ -166,6 +166,259 @@ def _encode_solid_mp4_ffmpeg(
     tmp_path.replace(output_mp4_path)
 
 
+
+_CJK_FONT_CANDIDATES: Sequence[str] = (
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/simhei.ttf",
+)
+
+
+def _find_cjk_font_path() -> Optional[str]:
+    for cand in _CJK_FONT_CANDIDATES:
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
+def _extract_beat_visual_summary(bp: BeatRenderPlan) -> tuple[str, str, str, List[str]]:
+    """Extract (primitive_label, title, subtitle, lines) from a BeatRenderPlan payload."""
+    bs = bp.beat_storyboard
+    payload = bs.payload
+    prim = str(getattr(payload, "primitive", getattr(bs, "primitive", "card")))
+    if hasattr(prim, "value"):
+        prim = str(prim.value)
+    prim_label = prim.replace("_", " ").upper()
+    title = str(getattr(payload, "title", "") or f"{bp.chapter_id} · {bp.beat_id}")
+    subtitle = str(getattr(payload, "subtitle", "") or getattr(payload, "source_label", "") or getattr(payload, "caption", "") or "")
+    lines: List[str] = []
+
+    bullets = getattr(payload, "bullets", None)
+    if isinstance(bullets, list):
+        lines.extend(str(b) for b in bullets[:4])
+
+    nodes = getattr(payload, "nodes", None)
+    if isinstance(nodes, list):
+        for n in nodes[:5]:
+            lbl = getattr(n, "label", "")
+            nt = getattr(n, "title", "")
+            det = getattr(n, "detail", "") or ""
+            lines.append(f"[{lbl}] {nt}" + (f" — {det}" if det else ""))
+
+    left_items = getattr(payload, "left_items", None)
+    right_items = getattr(payload, "right_items", None)
+    if isinstance(left_items, list) and isinstance(right_items, list):
+        lh = getattr(payload, "left_heading", "A")
+        rh = getattr(payload, "right_heading", "B")
+        lines.append(f"{lh}: " + " / ".join(str(x) for x in left_items[:3]))
+        lines.append(f"{rh}: " + " / ".join(str(x) for x in right_items[:3]))
+
+    points = getattr(payload, "points", None) or getattr(payload, "series", None)
+    if isinstance(points, list):
+        for pt in points[:5]:
+            if hasattr(pt, "label") and hasattr(pt, "value"):
+                lines.append(f"{pt.label}: {pt.value}")
+
+    excerpt = getattr(payload, "excerpt", None)
+    if isinstance(excerpt, str) and excerpt.strip():
+        lines.append(excerpt.strip()[:90])
+
+    if not lines:
+        lines.append(f"Chapter {bp.chapter_id} · Beat {bp.beat_id}")
+    return prim_label, title, subtitle, lines[:5]
+
+
+def _encode_visual_beats_ffmpeg(
+    *,
+    chapter_id: str,
+    beat_plans: Sequence[BeatRenderPlan],
+    output_mp4_path: Path,
+    width: int,
+    height: int,
+    fps: int,
+    ai_badge_box_px: Optional[Dict[str, int]],
+) -> None:
+    """Encode a real visual CFR yuv420p +faststart MP4 via Pillow->FFmpeg (or animated drawbox fallback)."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RenderError("FFMPEG_NOT_FOUND", "ffmpeg executable not found on PATH.")
+
+    total_frames = sum(max(0, int(bp.frame_count)) for bp in beat_plans)
+    if total_frames <= 0:
+        raise RenderError("RENDER_EMPTY_CHAPTER", f"Chapter {chapter_id} has 0 frames.")
+
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # type: ignore[import-not-found]
+        has_pil = True
+    except ImportError:
+        has_pil = False
+
+    if not has_pil:
+        # Pure FFmpeg animated slate card + moving progress bar (never a blank white screen)
+        dur_s = max(1.0 / float(fps), float(total_frames) / float(fps))
+        tmp_path = output_mp4_path.parent / f".{output_mp4_path.name}.tmp.{id(output_mp4_path)}.mp4"
+        card_x, card_y = int(width * 0.08), int(height * 0.14)
+        card_w, card_h = int(width * 0.84), int(height * 0.68)
+        bar_y = int(height * 0.88)
+        bar_h = max(8, int(height * 0.02))
+        vf = (
+            f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color=0x1E293B@0.95:t=fill,"
+            f"drawbox=x={card_x}:y={card_y}:w={card_w}:h=6:color=0x38BDF8@1.0:t=fill,"
+            f"drawbox=x={card_x}:y={bar_y}:w={card_w}:h={bar_h}:color=0x334155@1.0:t=fill,"
+            f"drawbox=x={card_x}:y={bar_y}:w='max(12,min({card_w},trunc({card_w}*t/{dur_s:.4f})))':h={bar_h}:color=0x38BDF8@1.0:t=fill"
+        )
+        cmd = [
+            ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"color=c=0x0F172A:s={width}x{height}:r={fps}:d={dur_s:.6f}",
+            "-vf", vf,
+            "-frames:v", str(int(total_frames)),
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            "-r", str(int(fps)), "-movflags", "+faststart", str(tmp_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode != 0 or not tmp_path.is_file():
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise RenderError(
+                "FFMPEG_ENCODE_FAILED",
+                f"FFmpeg visual fallback encode failed (rc={proc.returncode}): {(proc.stderr or '').strip()[:300]}",
+            )
+        tmp_path.replace(output_mp4_path)
+        return
+
+    # Pillow RGB24 rawvideo pipe -> FFmpeg (fast step-keyframe animation, crisp CJK text & cards)
+    font_path = _find_cjk_font_path()
+    scale = width / 960.0
+
+    def _font(px: int):
+        sz = max(12, int(round(px * scale)))
+        if font_path:
+            try:
+                return ImageFont.truetype(font_path, sz)
+            except OSError:
+                pass
+        return ImageFont.load_default()
+
+    f_badge = _font(15)
+    f_title = _font(36)
+    f_sub = _font(21)
+    f_body = _font(22)
+    f_meta = _font(15)
+
+    tmp_path = output_mp4_path.parent / f".{output_mp4_path.name}.tmp.{id(output_mp4_path)}.mp4"
+    cmd = [
+        ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+        "-s", f"{width}x{height}", "-r", str(int(fps)), "-i", "-",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+        "-pix_fmt", "yuv420p", "-r", str(int(fps)), "-movflags", "+faststart",
+        str(tmp_path),
+    ]
+    step = max(1, int(fps) // 3)  # ~3 visual updates/sec: smooth progress bar + zero freeze QA
+    global_frame = 0
+
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for b_idx, bp in enumerate(beat_plans):
+            f_cnt = max(0, int(bp.frame_count))
+            if f_cnt <= 0:
+                continue
+            prim_label, title, subtitle, lines = _extract_beat_visual_summary(bp)
+            accent = (56, 189, 248) if b_idx % 2 == 0 else (52, 211, 153)
+
+            f_local = 0
+            while f_local < f_cnt:
+                chunk = min(step, f_cnt - f_local)
+                prog_global = min(1.0, (global_frame + chunk) / float(total_frames))
+                prog_beat = min(1.0, (f_local + chunk) / float(f_cnt))
+
+                img = Image.new("RGB", (width, height), (15, 23, 42))
+                draw = ImageDraw.Draw(img)
+
+                # Editorial card container
+                cx1, cy1 = int(width * 0.07), int(height * 0.12)
+                cx2, cy2 = int(width * 0.93), int(height * 0.82)
+                draw.rounded_rectangle([cx1, cy1, cx2, cy2], radius=int(16 * scale), fill=(30, 41, 59), outline=(51, 65, 85), width=2)
+                # Top accent bar on card
+                draw.rectangle([cx1, cy1, cx2, cy1 + max(5, int(6 * scale))], fill=accent)
+
+                # Header pill: Chapter + Primitive
+                pill_text = f"{chapter_id.upper()} · {prim_label}"
+                px1, py1 = cx1 + int(28 * scale), cy1 + int(24 * scale)
+                draw.rounded_rectangle([px1, py1, px1 + int(260 * scale), py1 + int(30 * scale)], radius=int(14 * scale), fill=(15, 23, 42), outline=accent, width=1)
+                draw.text((px1 + int(14 * scale), py1 + int(6 * scale)), pill_text, fill=accent, font=f_badge)
+
+                # AI disclosure badge (top-right)
+                if ai_badge_box_px:
+                    bx = max(cx1, int(width * 0.77))
+                    by = int(height * 0.04)
+                    draw.rounded_rectangle([bx, by, int(width * 0.94), by + int(28 * scale)], radius=int(12 * scale), fill=(30, 58, 138), outline=(96, 165, 250), width=1)
+                    draw.text((bx + int(12 * scale), by + int(5 * scale)), "AI 辅助生成", fill=(219, 234, 254), font=f_badge)
+
+                # Title & subtitle
+                ty = py1 + int(48 * scale)
+                draw.text((px1, ty), title[:26], fill=(248, 250, 252), font=f_title)
+                if subtitle:
+                    draw.text((px1, ty + int(48 * scale)), subtitle[:40], fill=(148, 163, 184), font=f_sub)
+
+                # Progressive bullet / knowledge items
+                by_start = ty + int((92 if subtitle else 62) * scale)
+                visible_n = max(1, min(len(lines), int(prog_beat * len(lines)) + 1))
+                for i in range(visible_n):
+                    ly = by_start + i * int(44 * scale)
+                    if ly > cy2 - int(34 * scale):
+                        break
+                    draw.ellipse([px1, ly + int(7 * scale), px1 + int(10 * scale), ly + int(17 * scale)], fill=accent)
+                    draw.text((px1 + int(22 * scale), ly), lines[i][:38], fill=(226, 232, 240), font=f_body)
+
+                # Footer progress bar & timecode
+                bar_y1 = int(height * 0.87)
+                bar_h = max(8, int(10 * scale))
+                draw.rounded_rectangle([cx1, bar_y1, cx2, bar_y1 + bar_h], radius=5, fill=(51, 65, 85))
+                fill_w = max(int(14 * scale), int((cx2 - cx1) * prog_global))
+                draw.rounded_rectangle([cx1, bar_y1, cx1 + fill_w, bar_y1 + bar_h], radius=5, fill=accent)
+
+                cur_s = (global_frame + f_local) / float(fps)
+                tot_s = total_frames / float(fps)
+                draw.text((cx1, bar_y1 + bar_h + int(8 * scale)), f"KnowFlow Studio · {bp.beat_id} ({b_idx + 1}/{len(beat_plans)})", fill=(148, 163, 184), font=f_meta)
+                draw.text((cx2 - int(110 * scale), bar_y1 + bar_h + int(8 * scale)), f"{cur_s:05.1f}s / {tot_s:05.1f}s", fill=(148, 163, 184), font=f_meta)
+
+                raw = img.tobytes()
+                for _ in range(chunk):
+                    proc.stdin.write(raw)
+                f_local += chunk
+                global_frame += chunk
+
+        proc.stdin.close()
+        stderr_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        rc = proc.wait(timeout=180)
+    except Exception:
+        proc.kill()
+        proc.wait()
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.stderr and not proc.stderr.closed:
+            proc.stderr.close()
+
+    if rc != 0 or not tmp_path.is_file():
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise RenderError("FFMPEG_ENCODE_FAILED", f"FFmpeg Pillow pipe failed (rc={rc}): {stderr_out.strip()[:300]}")
+    tmp_path.replace(output_mp4_path)
+
+
 class PlaywrightCdpRenderBackend:
     """Production Playwright + Chromium CDP frame-by-frame renderer piped to FFmpeg."""
 
@@ -532,12 +785,14 @@ class StubDevRenderBackend:
                 )
 
         if self.encode_mp4:
-            _encode_solid_mp4_ffmpeg(
+            _encode_visual_beats_ffmpeg(
+                chapter_id=chapter_id,
+                beat_plans=beat_plans,
                 output_mp4_path=output_mp4_path,
                 width=width,
                 height=height,
                 fps=fps,
-                frame_count=total_frames,
+                ai_badge_box_px=ai_badge_box_px,
             )
         else:
             # Deterministic fast stub bytes (atomic write) for unit tests

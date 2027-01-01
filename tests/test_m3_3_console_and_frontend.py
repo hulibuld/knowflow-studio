@@ -360,5 +360,109 @@ class TestM33ConsoleAndFrontend(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+
+    def test_06_beginner_studio_workflow_apis(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            jobs_root = root / "jobs"
+            server, _ = create_console_server(
+                host="127.0.0.1",
+                port=0,
+                jobs_root=jobs_root,
+                refs_root=root / "refs",
+                examples_root=REPO_ROOT / "examples",
+                frontend_dist=root / "no_dist",
+            )
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                hdr = {"Origin": "http://127.0.0.1:8765"}
+                # 1. Create new project
+                st, _, raw = _http_request(base, "/api/jobs", method="POST", body={"job_id": "sky_test_01", "title": "为什么天空是蓝色的", "topic": "瑞利散射"}, headers=hdr)
+                self.assertEqual(st, 201)
+                self.assertTrue(json.loads(raw)["ok"])
+
+                # 2. Edit script & storyboard
+                st_s, _, _ = _http_request(base, "/api/jobs/sky_test_01/script", method="POST", body={"content": "## [ch01] 测试\n[beat:b01] 你好科普世界\n"}, headers=hdr)
+                self.assertEqual(st_s, 200)
+                st_b, _, _ = _http_request(base, "/api/jobs/sky_test_01/storyboard", method="POST", body={"content": "schema_version: '1.0'\nchapters: []\n"}, headers=hdr)
+                self.assertEqual(st_b, 200)
+
+                # 3. Upload drag-and-drop asset & reject unsupported exe
+                req_up = urllib.request.Request(
+                    f"{base}/api/jobs/sky_test_01/assets",
+                    data=b"hello ref note",
+                    headers={**hdr, "X-Filename": "ref_note.txt", "Content-Type": "application/octet-stream"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_up, timeout=10) as resp:
+                    self.assertEqual(resp.status, 201)
+
+                req_bad = urllib.request.Request(
+                    f"{base}/api/jobs/sky_test_01/assets",
+                    data=b"bad",
+                    headers={**hdr, "X-Filename": "malware.sh", "Content-Type": "application/octet-stream"},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_bad, timeout=10)
+                    self.fail("Expected 400 for .sh upload")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 400)
+
+                # 4. List files & download file & block traversal
+                st_fl, _, raw_fl = _http_request(base, "/api/jobs/sky_test_01/files")
+                self.assertEqual(st_fl, 200)
+                rels = [f["rel_path"] for f in json.loads(raw_fl)["files"]]
+                self.assertIn("assets/ref_note.txt", rels)
+                self.assertIn("02_script.md", rels)
+
+                st_get, hdrs_get, raw_get = _http_request(base, "/api/jobs/sky_test_01/file/assets/ref_note.txt?download=1")
+                self.assertEqual(st_get, 200)
+                self.assertEqual(raw_get, b"hello ref note")
+                self.assertIn("attachment", hdrs_get.get("Content-Disposition", ""))
+
+                st_tr, _, _ = _http_request(base, "/api/jobs/sky_test_01/file/..%2F..%2Fetc%2Fpasswd")
+                self.assertEqual(st_tr, 400)
+
+                # 5. Delete asset & reject readonly example mutations
+                st_del, _, _ = _http_request(base, "/api/jobs/sky_test_01/assets/ref_note.txt", method="DELETE", headers=hdr)
+                self.assertEqual(st_del, 200)
+
+                st_ro, _, _ = _http_request(base, "/api/jobs/first_3min_video/script", method="POST", body={"content": "x"}, headers=hdr)
+                self.assertEqual(st_ro, 400)
+
+                # 6. Regression: traversal filename rejected with 400 & broken symlink assets/ returns 403
+                req_tr = urllib.request.Request(
+                    f"{base}/api/jobs/sky_test_01/assets",
+                    data=b"bad",
+                    headers={**hdr, "X-Filename": "../escape.txt", "Content-Type": "application/octet-stream"},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_tr, timeout=10)
+                    self.fail("Expected 400 for traversal filename")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 400)
+
+                broken_job = jobs_root / "broken_sym_job"
+                broken_job.mkdir()
+                (broken_job / "assets").symlink_to(root / "nonexistent_assets_target")
+                req_bs = urllib.request.Request(
+                    f"{base}/api/jobs/broken_sym_job/assets",
+                    data=b"bad",
+                    headers={**hdr, "X-Filename": "a.txt", "Content-Type": "application/octet-stream"},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_bs, timeout=10)
+                    self.fail("Expected 403 for broken symlink assets/")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 403)
+            finally:
+                server.shutdown()
+                server.server_close()
+
 if __name__ == "__main__":
     unittest.main()
