@@ -998,6 +998,7 @@ def export_final_file(
     fail_on_qa: bool = True,
     ffmpeg_bin: Optional[str] = None,
     ffprobe_bin: Optional[str] = None,
+    telemetry: Optional[TelemetryRecorder] = None,
 ) -> Tuple[ExportManifestArtifact, QAReportArtifact]:
     """Load `06_render_manifest.json` + `05_timeline_compiled.json` + `04_voice_manifest.json` and export."""
     rm_path = Path(render_manifest_path)
@@ -1025,6 +1026,7 @@ def export_final_file(
         fail_on_qa=fail_on_qa,
         ffmpeg_bin=ffmpeg_bin,
         ffprobe_bin=ffprobe_bin,
+        telemetry=telemetry,
     )
 
 

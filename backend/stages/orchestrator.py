@@ -23,9 +23,11 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -37,7 +39,7 @@ from ruamel.yaml import YAML
 from backend.core.lock import JobLock, JobLockTimeoutError
 from backend.core.security import Scrubber
 from backend.core.storage import atomic_write_json, atomic_write_text, sha256_file
-from backend.core.telemetry import CostGuard, TelemetryRecorder
+from backend.core.telemetry import CostBudgetExceededError, CostGuard, TelemetryRecorder
 from backend.providers.asr.base import AsrAlignerProvider
 from backend.providers.tts.base import TtsProvider
 from backend.render.engine import RenderBackend
@@ -60,7 +62,11 @@ from backend.stages.s3_storyboard_compiler import (
 )
 from backend.stages.s4_voice import VoiceManifestArtifact, VoiceStageError, synthesize_voice_file
 from backend.stages.s5_timeline_compiler import TimelineStageError, compile_timeline_file
-from backend.stages.s6_edit_qa_export import ExportStageError, export_final_file
+from backend.stages.s6_edit_qa_export import (
+    ExportStageError,
+    check_ffmpeg_has_libass,
+    export_final_file,
+)
 from backend.stages.s6_render import RenderStageError, compile_render_file
 
 CHAPTER_ID_RE = re.compile(r"^ch\d{2,}$")
@@ -590,7 +596,7 @@ def run_demo(
     *,
     fixture_dir: Optional[Path | str] = None,
     prod: bool = False,
-    hardsub: bool = False,
+    hardsub: Optional[bool] = None,
     scale: float = 0.5,
     bgm_path: Optional[Path | str] = None,
     bgm_gain_db: float = -18.0,
@@ -709,79 +715,103 @@ def run_demo(
             )
 
             warnings: List[str] = [DEMO_REPLAY_NOTICE]
+            if hardsub is None:
+                effective_hardsub = check_ffmpeg_has_libass(ffmpeg_bin or "ffmpeg")
+                if not effective_hardsub:
+                    fb_msg = (
+                        "DEMO_HARDSUB_FALLBACK_NO_LIBASS: FFmpeg lacks libass; automatically "
+                        "disabled burned-in hardsubs for --demo (sidecar captions.ass/captions.srt exported)."
+                    )
+                    warnings.append(fb_msg)
+                    telemetry.record_warning(fb_msg)
+            else:
+                effective_hardsub = bool(hardsub)
 
-            # Real Stage 5 execution (offline deterministic synthetic aligner)
-            t_s5 = time.monotonic()
-            tl_art = compile_timeline_file(
-                out_dir / "02_script_compiled.json",
-                voice_manifest_path=out_dir / "04_voice_manifest.json",
-                storyboard_compiled_path=out_dir / "03_storyboard_compiled.json",
-                provider_name="synthetic_dev",
-                fps=30,
-                prod=False,
-                force=True,
-                out_dir=out_dir,
-            )
-            telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s5) * 1000))
+            try:
+                # Real Stage 5 execution (offline deterministic synthetic aligner)
+                t_s5 = time.monotonic()
+                tl_art = compile_timeline_file(
+                    out_dir / "02_script_compiled.json",
+                    voice_manifest_path=out_dir / "04_voice_manifest.json",
+                    storyboard_compiled_path=out_dir / "03_storyboard_compiled.json",
+                    provider_name="synthetic_dev",
+                    fps=30,
+                    prod=False,
+                    force=True,
+                    out_dir=out_dir,
+                    cost_guard=telemetry.cost_guard,
+                    telemetry=telemetry,
+                )
+                telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s5) * 1000))
 
-            # Real Stage 6a execution (offline stub_dev with real FFmpeg MP4 encode)
-            t_s6a = time.monotonic()
-            rm_art = compile_render_file(
-                out_dir / "03_storyboard_compiled.json",
-                timeline_compiled_path=out_dir / "05_timeline_compiled.json",
-                backend_name="stub_dev",
-                encode_stub_mp4=True,
-                scale=scale,
-                ai_label_enabled=True,
-                prod=False,
-                force=True,
-                out_dir=out_dir,
-            )
-            telemetry.record_stage_timing("s6_render", int((time.monotonic() - t_s6a) * 1000))
+                # Real Stage 6a execution (offline stub_dev with real FFmpeg MP4 encode)
+                t_s6a = time.monotonic()
+                rm_art = compile_render_file(
+                    out_dir / "03_storyboard_compiled.json",
+                    timeline_compiled_path=out_dir / "05_timeline_compiled.json",
+                    backend_name="stub_dev",
+                    encode_stub_mp4=True,
+                    scale=scale,
+                    ai_label_enabled=True,
+                    prod=False,
+                    force=True,
+                    out_dir=out_dir,
+                    telemetry=telemetry,
+                )
+                telemetry.record_stage_timing("s6_render", int((time.monotonic() - t_s6a) * 1000))
 
-            # Real Stage 6b execution (master mix + loudnorm + CFR yuv420p +faststart + 6-item QA)
-            t_s6b = time.monotonic()
-            exp_art, qa_rep = export_final_file(
-                out_dir / "06_render_manifest.json",
-                timeline_compiled_path=out_dir / "05_timeline_compiled.json",
-                voice_manifest_path=out_dir / "04_voice_manifest.json",
-                hardsub=hardsub,
-                bgm_path=bgm_path,
-                bgm_gain_db=bgm_gain_db,
-                prod=False,
-                fail_on_qa=True,
-                ffmpeg_bin=ffmpeg_bin,
-                ffprobe_bin=ffprobe_bin,
-            )
-            telemetry.record_stage_timing("s6_export", int((time.monotonic() - t_s6b) * 1000))
-            warnings.extend(exp_art.warnings)
+                # Real Stage 6b execution (master mix + loudnorm + CFR yuv420p +faststart + 6-item QA)
+                t_s6b = time.monotonic()
+                exp_art, qa_rep = export_final_file(
+                    out_dir / "06_render_manifest.json",
+                    timeline_compiled_path=out_dir / "05_timeline_compiled.json",
+                    voice_manifest_path=out_dir / "04_voice_manifest.json",
+                    hardsub=effective_hardsub,
+                    bgm_path=bgm_path,
+                    bgm_gain_db=bgm_gain_db,
+                    prod=False,
+                    fail_on_qa=True,
+                    ffmpeg_bin=ffmpeg_bin,
+                    ffprobe_bin=ffprobe_bin,
+                    telemetry=telemetry,
+                )
+                telemetry.record_stage_timing("s6_export", int((time.monotonic() - t_s6b) * 1000))
+                warnings.extend(exp_art.warnings)
 
-            _update_job_chapter_hashes(
-                job_state,
-                script_art=script_art,
-                sb_art=sb_art,
-                voice_art=voice_art,
-                completed_stages=STAGE_ORDER,
-            )
-            job_state.status = JobStatus.COMPLETED if qa_rep.passed else JobStatus.FAILED
-            _save_job_state(out_dir, job_state)
-            telemetry.save(out_dir / "telemetry.json")
+                _update_job_chapter_hashes(
+                    job_state,
+                    script_art=script_art,
+                    sb_art=sb_art,
+                    voice_art=voice_art,
+                    completed_stages=STAGE_ORDER,
+                )
+                job_state.status = JobStatus.COMPLETED if qa_rep.passed else JobStatus.FAILED
+                _save_job_state(out_dir, job_state)
+                telemetry.save(out_dir / "telemetry.json")
 
-            return PipelineRunResult(
-                job_id=job_state.job_id,
-                job_dir=out_dir,
-                replayed_stages=["s2_script", "s3_storyboard", "s4_voice"],
-                executed_stages=["s5_align", "s6_render", "s6_export"],
-                skipped_stages=[],
-                warnings=warnings,
-                qa_passed=qa_rep.passed,
-                final_mp4_path=out_dir / exp_art.final_mp4_path,
-                demo_mode=True,
-                demo_replay_notice=DEMO_REPLAY_NOTICE,
-                elapsed_s=time.monotonic() - t0,
-            )
+                return PipelineRunResult(
+                    job_id=job_state.job_id,
+                    job_dir=out_dir,
+                    replayed_stages=["s2_script", "s3_storyboard", "s4_voice"],
+                    executed_stages=["s5_align", "s6_render", "s6_export"],
+                    skipped_stages=[],
+                    warnings=warnings,
+                    qa_passed=qa_rep.passed,
+                    final_mp4_path=out_dir / exp_art.final_mp4_path,
+                    demo_mode=True,
+                    demo_replay_notice=DEMO_REPLAY_NOTICE,
+                    elapsed_s=time.monotonic() - t0,
+                )
+            except Exception as exc:
+                job_state.status = JobStatus.FAILED
+                _save_job_state(out_dir, job_state)
+                telemetry.record_exception("run_demo", exc)
+                telemetry.save(out_dir / "telemetry.json")
+                raise
     except JobLockTimeoutError as exc:
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
+    except CostBudgetExceededError as exc:
+        raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
     except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
@@ -871,12 +901,15 @@ def run_pipeline(
             )
             job_state.status = JobStatus.RUNNING
             job_state.prod_mode = prod
+            if max_cost_usd is not None:
+                job_state.max_cost_usd = max_cost_usd
             _save_job_state(proj_dir, job_state)
 
+            cost_guard = CostGuard(max_cost_usd=max_cost_usd)
             telemetry = TelemetryRecorder(
                 job_id=job_state.job_id,
                 scrubber=Scrubber(),
-                cost_guard=CostGuard(max_cost_usd=max_cost_usd),
+                cost_guard=cost_guard,
             )
 
             executed: List[str] = []
@@ -888,157 +921,181 @@ def run_pipeline(
             qa_passed: Optional[bool] = None
             final_mp4_path: Optional[Path] = None
 
-            # Stage 2: Script compile
-            if "s2_script" in active_stages:
-                _check_not_symlink(script_md, label="02_script.md")
-                if not script_md.is_file():
-                    raise PipelineError(
-                        "PIPELINE_SCRIPT_REQUIRED",
-                        f"Missing 02_script.md in {proj_dir}. Provide a script markdown with "
-                        "`## Chapter [ch01]` / `### Beat [b01]` or generate it before compiling.",
+            try:
+                # Stage 2: Script compile
+                if "s2_script" in active_stages:
+                    _check_not_symlink(script_md, label="02_script.md")
+                    if not script_md.is_file():
+                        raise PipelineError(
+                            "PIPELINE_SCRIPT_REQUIRED",
+                            f"Missing 02_script.md in {proj_dir}. Provide a script markdown with "
+                            "`## Chapter [ch01]` / `### Beat [b01]` or generate it before compiling.",
+                        )
+                    t_s = time.monotonic()
+                    res_s2 = compile_script_file(
+                        script_md,
+                        output_path=proj_dir / "02_script_compiled.json",
+                        job_id=job_state.job_id,
+                        style_profile_dir=style_profile_dir,
+                        allow_fast_beat=allow_fast_beat,
+                        voice_id=voice_id,
                     )
-                t_s = time.monotonic()
-                res_s2 = compile_script_file(
-                    script_md,
-                    output_path=proj_dir / "02_script_compiled.json",
-                    job_id=job_state.job_id,
-                    style_profile_dir=style_profile_dir,
-                    allow_fast_beat=allow_fast_beat,
-                    voice_id=voice_id,
-                )
-                script_art = ScriptCompiledArtifact.model_validate(res_s2.artifact)
-                warnings.extend(res_s2.warnings)
-                executed.append(StageName.S2_SCRIPT.value)
-                telemetry.record_stage_timing("s2_script", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, script_art=script_art, completed_stages=(StageName.S2_SCRIPT,))
-                _save_job_state(proj_dir, job_state)
+                    script_art = ScriptCompiledArtifact.model_validate(res_s2.artifact)
+                    warnings.extend(res_s2.warnings)
+                    executed.append(StageName.S2_SCRIPT.value)
+                    telemetry.record_stage_timing("s2_script", int((time.monotonic() - t_s) * 1000))
+                    _update_job_chapter_hashes(job_state, script_art=script_art, completed_stages=(StageName.S2_SCRIPT,))
+                    _save_job_state(proj_dir, job_state)
 
-            # Stage 3: Storyboard compile
-            if "s3_storyboard" in active_stages:
-                sb_yaml = proj_dir / "03_storyboard.yaml"
-                _check_not_symlink(sb_yaml, label="03_storyboard.yaml")
-                if not sb_yaml.is_file():
-                    raise PipelineError("PIPELINE_MISSING_SOURCE", f"Missing 03_storyboard.yaml in {proj_dir}")
-                t_s = time.monotonic()
-                res_s3 = compile_storyboard_file(
-                    sb_yaml,
-                    script_compiled_path=proj_dir / "02_script_compiled.json",
-                    output_path=proj_dir / "03_storyboard_compiled.json",
-                    job_id=job_state.job_id,
-                    source_doc_path=source_doc_path,
-                    style_profile_dir=style_profile_dir,
-                    prod=prod,
-                )
-                sb_art = StoryboardCompiledArtifact.model_validate(res_s3.artifact)
-                warnings.extend(res_s3.warnings)
-                executed.append(StageName.S3_STORYBOARD.value)
-                telemetry.record_stage_timing("s3_storyboard", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, sb_art=sb_art, completed_stages=(StageName.S3_STORYBOARD,))
-                _save_job_state(proj_dir, job_state)
+                # Stage 3: Storyboard compile
+                if "s3_storyboard" in active_stages:
+                    sb_yaml = proj_dir / "03_storyboard.yaml"
+                    _check_not_symlink(sb_yaml, label="03_storyboard.yaml")
+                    if not sb_yaml.is_file():
+                        raise PipelineError("PIPELINE_MISSING_SOURCE", f"Missing 03_storyboard.yaml in {proj_dir}")
+                    t_s = time.monotonic()
+                    res_s3 = compile_storyboard_file(
+                        sb_yaml,
+                        script_compiled_path=proj_dir / "02_script_compiled.json",
+                        output_path=proj_dir / "03_storyboard_compiled.json",
+                        job_id=job_state.job_id,
+                        source_doc_path=source_doc_path,
+                        style_profile_dir=style_profile_dir,
+                        prod=prod,
+                    )
+                    sb_art = StoryboardCompiledArtifact.model_validate(res_s3.artifact)
+                    warnings.extend(res_s3.warnings)
+                    executed.append(StageName.S3_STORYBOARD.value)
+                    telemetry.record_stage_timing("s3_storyboard", int((time.monotonic() - t_s) * 1000))
+                    _update_job_chapter_hashes(job_state, sb_art=sb_art, completed_stages=(StageName.S3_STORYBOARD,))
+                    _save_job_state(proj_dir, job_state)
 
-            # Stage 4: Voice synthesis
-            if "s4_voice" in active_stages:
-                t_s = time.monotonic()
-                voice_art = synthesize_voice_file(
-                    proj_dir / "02_script_compiled.json",
-                    provider_name=voice_provider,
-                    voice_id=voice_id,
-                    prod=prod,
-                    max_cost_usd=max_cost_usd,
-                    force=force,
-                    out_dir=proj_dir,
-                    provider_override=voice_provider_override,
-                )
-                executed.append(StageName.S4_VOICE.value)
-                telemetry.record_stage_timing("s4_voice", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, voice_art=voice_art, completed_stages=(StageName.S4_VOICE,))
-                _save_job_state(proj_dir, job_state)
-
-            # Stage 5: Forced alignment & timeline compile
-            if "s5_align" in active_stages:
-                t_s = time.monotonic()
-                compile_timeline_file(
-                    proj_dir / "02_script_compiled.json",
-                    voice_manifest_path=proj_dir / "04_voice_manifest.json",
-                    storyboard_compiled_path=(
-                        proj_dir / "03_storyboard_compiled.json"
-                        if (proj_dir / "03_storyboard_compiled.json").is_file()
+                # Stage 4: Voice synthesis
+                if "s4_voice" in active_stages:
+                    t_s = time.monotonic()
+                    rem_budget = (
+                        max(0.0, max_cost_usd - cost_guard.spent_usd)
+                        if max_cost_usd is not None
                         else None
-                    ),
-                    provider_name=aligner_provider,
-                    api_url=aligner_url,
-                    fps=fps,
-                    max_cost_usd=max_cost_usd,
-                    prod=prod,
-                    force=force,
-                    out_dir=proj_dir,
-                    provider_override=aligner_provider_override,
-                )
-                executed.append(StageName.S5_ALIGN.value)
-                telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, completed_stages=(StageName.S5_ALIGN,))
+                    )
+                    voice_art = synthesize_voice_file(
+                        proj_dir / "02_script_compiled.json",
+                        provider_name=voice_provider,
+                        voice_id=voice_id,
+                        prod=prod,
+                        max_cost_usd=rem_budget,
+                        force=force,
+                        out_dir=proj_dir,
+                        provider_override=voice_provider_override,
+                        cost_guard=cost_guard,
+                        telemetry=telemetry,
+                    )
+                    executed.append(StageName.S4_VOICE.value)
+                    telemetry.record_stage_timing("s4_voice", int((time.monotonic() - t_s) * 1000))
+                    _update_job_chapter_hashes(job_state, voice_art=voice_art, completed_stages=(StageName.S4_VOICE,))
+                    _save_job_state(proj_dir, job_state)
+
+                # Stage 5: Forced alignment & timeline compile
+                if "s5_align" in active_stages:
+                    t_s = time.monotonic()
+                    rem_budget = (
+                        max(0.0, max_cost_usd - cost_guard.spent_usd)
+                        if max_cost_usd is not None
+                        else None
+                    )
+                    compile_timeline_file(
+                        proj_dir / "02_script_compiled.json",
+                        voice_manifest_path=proj_dir / "04_voice_manifest.json",
+                        storyboard_compiled_path=(
+                            proj_dir / "03_storyboard_compiled.json"
+                            if (proj_dir / "03_storyboard_compiled.json").is_file()
+                            else None
+                        ),
+                        provider_name=aligner_provider,
+                        api_url=aligner_url,
+                        fps=fps,
+                        max_cost_usd=rem_budget,
+                        prod=prod,
+                        force=force,
+                        out_dir=proj_dir,
+                        provider_override=aligner_provider_override,
+                        cost_guard=cost_guard,
+                        telemetry=telemetry,
+                    )
+                    executed.append(StageName.S5_ALIGN.value)
+                    telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s) * 1000))
+                    _update_job_chapter_hashes(job_state, completed_stages=(StageName.S5_ALIGN,))
+                    _save_job_state(proj_dir, job_state)
+
+                # Stage 6a: Render chapters
+                if "s6_render" in active_stages:
+                    t_s = time.monotonic()
+                    compile_render_file(
+                        proj_dir / "03_storyboard_compiled.json",
+                        timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
+                        backend_name=render_stack,
+                        encode_stub_mp4=encode_stub_mp4,
+                        scale=scale,
+                        ai_label_enabled=True,
+                        prod=prod,
+                        allow_degraded=allow_degraded,
+                        force=force,
+                        out_dir=proj_dir,
+                        backend_override=render_backend_override,
+                        telemetry=telemetry,
+                    )
+                    executed.append("s6_render")
+                    telemetry.record_stage_timing("s6_render", int((time.monotonic() - t_s) * 1000))
+                    _save_job_state(proj_dir, job_state)
+
+                # Stage 6b: Master mix, mux & 6-item QA
+                if "s6_export" in active_stages:
+                    t_s = time.monotonic()
+                    exp_art, qa_rep = export_final_file(
+                        proj_dir / "06_render_manifest.json",
+                        timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
+                        voice_manifest_path=proj_dir / "04_voice_manifest.json",
+                        hardsub=hardsub,
+                        bgm_path=bgm_path,
+                        bgm_gain_db=bgm_gain_db,
+                        prod=prod,
+                        allow_degraded=allow_degraded,
+                        fail_on_qa=fail_on_qa,
+                        ffmpeg_bin=ffmpeg_bin,
+                        ffprobe_bin=ffprobe_bin,
+                        telemetry=telemetry,
+                    )
+                    qa_passed = qa_rep.passed
+                    final_mp4_path = proj_dir / exp_art.final_mp4_path
+                    warnings.extend(exp_art.warnings)
+                    executed.append(StageName.S6_EXPORT.value)
+                    telemetry.record_stage_timing("s6_export", int((time.monotonic() - t_s) * 1000))
+                    _update_job_chapter_hashes(job_state, completed_stages=(StageName.S6_EXPORT,))
+
+                job_state.status = JobStatus.COMPLETED if (qa_passed is None or qa_passed) else JobStatus.FAILED
                 _save_job_state(proj_dir, job_state)
+                telemetry.save(proj_dir / "telemetry.json")
 
-            # Stage 6a: Render chapters
-            if "s6_render" in active_stages:
-                t_s = time.monotonic()
-                compile_render_file(
-                    proj_dir / "03_storyboard_compiled.json",
-                    timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
-                    backend_name=render_stack,
-                    encode_stub_mp4=encode_stub_mp4,
-                    scale=scale,
-                    ai_label_enabled=True,
-                    prod=prod,
-                    allow_degraded=allow_degraded,
-                    force=force,
-                    out_dir=proj_dir,
-                    backend_override=render_backend_override,
+                return PipelineRunResult(
+                    job_id=job_state.job_id,
+                    job_dir=proj_dir,
+                    executed_stages=executed,
+                    skipped_stages=skipped,
+                    warnings=warnings,
+                    qa_passed=qa_passed,
+                    final_mp4_path=final_mp4_path,
+                    elapsed_s=time.monotonic() - t0,
                 )
-                executed.append("s6_render")
-                telemetry.record_stage_timing("s6_render", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, completed_stages=(StageName.S6_EXPORT,))
+            except Exception as exc:
+                job_state.status = JobStatus.FAILED
                 _save_job_state(proj_dir, job_state)
-
-            # Stage 6b: Master mix, mux & 6-item QA
-            if "s6_export" in active_stages:
-                t_s = time.monotonic()
-                exp_art, qa_rep = export_final_file(
-                    proj_dir / "06_render_manifest.json",
-                    timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
-                    voice_manifest_path=proj_dir / "04_voice_manifest.json",
-                    hardsub=hardsub,
-                    bgm_path=bgm_path,
-                    bgm_gain_db=bgm_gain_db,
-                    prod=prod,
-                    allow_degraded=allow_degraded,
-                    fail_on_qa=fail_on_qa,
-                    ffmpeg_bin=ffmpeg_bin,
-                    ffprobe_bin=ffprobe_bin,
-                )
-                qa_passed = qa_rep.passed
-                final_mp4_path = proj_dir / exp_art.final_mp4_path
-                warnings.extend(exp_art.warnings)
-                executed.append(StageName.S6_EXPORT.value)
-                telemetry.record_stage_timing("s6_export", int((time.monotonic() - t_s) * 1000))
-                _update_job_chapter_hashes(job_state, completed_stages=(StageName.S6_EXPORT,))
-
-            job_state.status = JobStatus.COMPLETED if (qa_passed is None or qa_passed) else JobStatus.FAILED
-            _save_job_state(proj_dir, job_state)
-            telemetry.save(proj_dir / "telemetry.json")
-
-            return PipelineRunResult(
-                job_id=job_state.job_id,
-                job_dir=proj_dir,
-                executed_stages=executed,
-                skipped_stages=skipped,
-                warnings=warnings,
-                qa_passed=qa_passed,
-                final_mp4_path=final_mp4_path,
-                elapsed_s=time.monotonic() - t0,
-            )
+                telemetry.record_exception("run_pipeline", exc)
+                telemetry.save(proj_dir / "telemetry.json")
+                raise
     except JobLockTimeoutError as exc:
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
+    except CostBudgetExceededError as exc:
+        raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
     except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
@@ -1302,194 +1359,286 @@ def retake_chapter(
             effective_sb = full_sb_art.model_copy(
                 update={"source_sha256": eff_sb_sha, "chapters": merged_sb_chapters}
             )
-            atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
-            atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
+            cost_guard = CostGuard(max_cost_usd=max_cost_usd)
+            telemetry = TelemetryRecorder(
+                job_id=job_state.job_id,
+                scrubber=Scrubber(),
+                cost_guard=cost_guard,
+            )
+            job_state.status = JobStatus.RUNNING
+            job_state.prod_mode = prod
+            if max_cost_usd is not None:
+                job_state.max_cost_usd = max_cost_usd
+            _save_job_state(proj_dir, job_state)
 
-            dirty_stages: List[str] = []
-            executed_stages: List[str] = [StageName.S2_SCRIPT.value, StageName.S3_STORYBOARD.value]
-            skipped_stages: List[str] = []
+            try:
+                atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
+                atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
 
-            if audio_hash_changed:
-                dirty_stages.extend([
-                    StageName.S3_STORYBOARD.value,
-                    StageName.S4_VOICE.value,
-                    StageName.S5_ALIGN.value,
-                    "s6_render",
-                    "s6_export",
-                ])
-            elif min_dur_changed:
-                dirty_stages.extend([StageName.S5_ALIGN.value, "s6_render", "s6_export"])
-            elif visual_hash_changed:
-                dirty_stages.extend(["s6_render", "s6_export"])
-            else:
-                dirty_stages.append(StageName.S6_EXPORT.value)
+                dirty_stages: List[str] = []
+                executed_stages: List[str] = [StageName.S2_SCRIPT.value, StageName.S3_STORYBOARD.value]
+                skipped_stages: List[str] = []
 
-            # Invalidate ONLY target chapter checkpoints if --force was explicitly passed
-            if force:
-                _invalidate_chapter_checkpoints(
-                    proj_dir,
-                    ch_target,
-                    clear_voice=True,
-                    clear_align=True,
-                    clear_render=True,
-                )
+                if audio_hash_changed:
+                    dirty_stages.extend([
+                        StageName.S3_STORYBOARD.value,
+                        StageName.S4_VOICE.value,
+                        StageName.S5_ALIGN.value,
+                        "s6_render",
+                        "s6_export",
+                    ])
+                elif min_dur_changed:
+                    dirty_stages.extend([StageName.S5_ALIGN.value, "s6_render", "s6_export"])
+                elif visual_hash_changed:
+                    dirty_stages.extend(["s6_render", "s6_export"])
+                else:
+                    dirty_stages.append(StageName.S6_EXPORT.value)
 
-            # 4. Stage 4 Voice: ONLY run if audio_hash changed! (Storyboard-only edit NEVER runs TTS)
-            voice_art: Optional[VoiceManifestArtifact] = prev_voice
-            audio_dur_changed = False
-            if audio_hash_changed:
-                other_ch_ids = [c.chapter_id for c in effective_script.chapters if c.chapter_id != ch_target]
-                can_isolate_target_tts = (
-                    prev_voice is not None
-                    and all(cid in prev_vc_by_id for cid in other_ch_ids)
-                )
-                if can_isolate_target_tts:
-                    # Strictly isolate TTS to ONLY ch_target by synthesizing a 1-chapter script slice
-                    # and splicing the updated ChapterVoiceArtifact back into prev_voice!
-                    target_only_script = effective_script.model_copy(update={"chapters": [new_target_sc]})
-                    slice_script_p = proj_dir / f".02_script_compiled.retake.{ch_target}.slice.json"
-                    try:
-                        atomic_write_json(slice_script_p, target_only_script.model_dump(mode="json"))
-                        target_voice_art = synthesize_voice_file(
-                            slice_script_p,
+                # Invalidate ONLY target chapter checkpoints if --force was explicitly passed
+                if force:
+                    _invalidate_chapter_checkpoints(
+                        proj_dir,
+                        ch_target,
+                        clear_voice=True,
+                        clear_align=True,
+                        clear_render=True,
+                    )
+
+                # 4. Stage 4 Voice: ONLY run if audio_hash changed! (Storyboard-only edit NEVER runs TTS)
+                voice_art: Optional[VoiceManifestArtifact] = prev_voice
+                audio_dur_changed = False
+                if audio_hash_changed:
+                    t_s4 = time.monotonic()
+                    rem_budget = (
+                        max(0.0, max_cost_usd - cost_guard.spent_usd)
+                        if max_cost_usd is not None
+                        else None
+                    )
+                    other_ch_ids = [c.chapter_id for c in effective_script.chapters if c.chapter_id != ch_target]
+                    can_isolate_target_tts = (
+                        prev_voice is not None
+                        and all(cid in prev_vc_by_id for cid in other_ch_ids)
+                    )
+                    if can_isolate_target_tts:
+                        # Strictly isolate TTS to ONLY ch_target inside a same-FS temp directory so
+                        # proj_dir/04_voice_manifest.json and audio/.voice_checkpoint.json are NEVER
+                        # overwritten or truncated if synthesis fails or is interrupted mid-way!
+                        target_only_script = effective_script.model_copy(update={"chapters": [new_target_sc]})
+                        dest_audio_dir = proj_dir / "audio"
+                        _check_not_symlink(dest_audio_dir, label="audio dir")
+                        dest_wav_path = _check_inside_dir(
+                            dest_audio_dir / f"{ch_target}.wav",
+                            root=proj_dir,
+                            label=f"audio/{ch_target}.wav",
+                        )
+                        with tempfile.TemporaryDirectory(
+                            prefix=f".retake_s4_{ch_target}_", dir=str(proj_dir)
+                        ) as tmp_s4_str:
+                            tmp_s4_dir = Path(tmp_s4_str)
+                            slice_script_p = tmp_s4_dir / "02_script_compiled.json"
+                            atomic_write_json(slice_script_p, target_only_script.model_dump(mode="json"))
+                            target_voice_art = synthesize_voice_file(
+                                slice_script_p,
+                                provider_name=voice_provider,
+                                voice_id=voice_id,
+                                prod=prod,
+                                max_cost_usd=rem_budget,
+                                force=True,
+                                out_dir=tmp_s4_dir,
+                                provider_override=voice_provider_override,
+                                cost_guard=cost_guard,
+                                telemetry=telemetry,
+                            )
+                            new_target_vc = target_voice_art.chapters[0]
+                            tmp_wav_path = tmp_s4_dir / new_target_vc.wav_path
+                            dest_audio_dir.mkdir(parents=True, exist_ok=True)
+                            backup_wav_path: Optional[Path] = None
+                            if dest_wav_path.is_file() and not dest_wav_path.is_symlink():
+                                backup_wav_path = tmp_s4_dir / f"{ch_target}.prev.wav"
+                                shutil.copy2(dest_wav_path, backup_wav_path)
+                            new_target_vc = new_target_vc.model_copy(
+                                update={"wav_path": f"audio/{ch_target}.wav"}
+                            )
+                            merged_vc_chapters = [
+                                new_target_vc if c.chapter_id == ch_target else prev_vc_by_id[c.chapter_id]
+                                for c in effective_script.chapters
+                            ]
+                            voice_art = prev_voice.model_copy(
+                                update={
+                                    "script_source_sha256": effective_script.source_sha256,
+                                    "chapters": merged_vc_chapters,
+                                    "total_duration_ms": sum(c.duration_ms for c in merged_vc_chapters),
+                                    "total_cost_usd": round(sum(c.cost_usd for c in merged_vc_chapters), 6),
+                                }
+                            )
+                            os.replace(tmp_wav_path, dest_wav_path)
+                            try:
+                                atomic_write_json(proj_dir / "04_voice_manifest.json", voice_art.model_dump(mode="json"))
+                            except Exception:
+                                if backup_wav_path is not None and backup_wav_path.is_file():
+                                    os.replace(backup_wav_path, dest_wav_path)
+                                else:
+                                    dest_wav_path.unlink(missing_ok=True)
+                                raise
+                        vcp = proj_dir / "audio" / ".voice_checkpoint.json"
+                        if vcp.is_file() and not vcp.is_symlink():
+                            try:
+                                raw_vcp = json.loads(vcp.read_text(encoding="utf-8"))
+                                if isinstance(raw_vcp, dict) and isinstance(raw_vcp.get("chapters"), dict):
+                                    raw_vcp["chapters"][ch_target] = new_target_vc.model_dump(mode="json")
+                                    atomic_write_json(vcp, raw_vcp)
+                            except Exception:
+                                pass
+                    else:
+                        voice_art = synthesize_voice_file(
+                            proj_dir / "02_script_compiled.json",
                             provider_name=voice_provider,
                             voice_id=voice_id,
                             prod=prod,
-                            max_cost_usd=max_cost_usd,
-                            force=True,
+                            max_cost_usd=rem_budget,
+                            force=False,
                             out_dir=proj_dir,
                             provider_override=voice_provider_override,
+                            cost_guard=cost_guard,
+                            telemetry=telemetry,
                         )
-                    finally:
-                        slice_script_p.unlink(missing_ok=True)
-                    new_target_vc = target_voice_art.chapters[0]
-                    merged_vc_chapters = [
-                        new_target_vc if c.chapter_id == ch_target else prev_vc_by_id[c.chapter_id]
-                        for c in effective_script.chapters
-                    ]
-                    voice_art = prev_voice.model_copy(
-                        update={
-                            "script_source_sha256": effective_script.source_sha256,
-                            "chapters": merged_vc_chapters,
-                            "total_duration_ms": sum(c.duration_ms for c in merged_vc_chapters),
-                            "total_cost_usd": round(sum(c.cost_usd for c in merged_vc_chapters), 6),
-                        }
-                    )
-                    atomic_write_json(proj_dir / "04_voice_manifest.json", voice_art.model_dump(mode="json"))
+                    executed_stages.append(StageName.S4_VOICE.value)
+                    telemetry.record_stage_timing("s4_voice", int((time.monotonic() - t_s4) * 1000))
+                    new_vc_by_id = {c.chapter_id: c for c in voice_art.chapters}
+                    new_dur_ms = new_vc_by_id[ch_target].duration_ms
+                    audio_dur_changed = (prev_audio_dur_ms is None) or (new_dur_ms != prev_audio_dur_ms)
                 else:
-                    voice_art = synthesize_voice_file(
-                        proj_dir / "02_script_compiled.json",
-                        provider_name=voice_provider,
-                        voice_id=voice_id,
-                        prod=prod,
-                        max_cost_usd=max_cost_usd,
-                        force=False,
-                        out_dir=proj_dir,
-                        provider_override=voice_provider_override,
+                    skipped_stages.append(StageName.S4_VOICE.value)
+
+                # 5. Stage 5 Align: run if audio_hash changed, primitive_min_dur_ms changed, OR timeline missing/stale
+                need_align = audio_hash_changed or min_dur_changed or not (proj_dir / "05_timeline_compiled.json").is_file()
+                if min_dur_changed and not audio_hash_changed:
+                    _invalidate_chapter_checkpoints(proj_dir, ch_target, clear_align=True)
+                if need_align:
+                    t_s5 = time.monotonic()
+                    rem_budget = (
+                        max(0.0, max_cost_usd - cost_guard.spent_usd)
+                        if max_cost_usd is not None
+                        else None
                     )
-                executed_stages.append(StageName.S4_VOICE.value)
-                new_vc_by_id = {c.chapter_id: c for c in voice_art.chapters}
-                new_dur_ms = new_vc_by_id[ch_target].duration_ms
-                audio_dur_changed = (prev_audio_dur_ms is None) or (new_dur_ms != prev_audio_dur_ms)
-            else:
-                skipped_stages.append(StageName.S4_VOICE.value)
+                    compile_timeline_file(
+                        proj_dir / "02_script_compiled.json",
+                        voice_manifest_path=proj_dir / "04_voice_manifest.json",
+                        storyboard_compiled_path=proj_dir / "03_storyboard_compiled.json",
+                        provider_name=aligner_provider,
+                        api_url=aligner_url,
+                        fps=fps,
+                        max_cost_usd=rem_budget,
+                        prod=prod,
+                        force=False,  # per-chapter checkpoint preserves all other chapters!
+                        out_dir=proj_dir,
+                        provider_override=aligner_provider_override,
+                        cost_guard=cost_guard,
+                        telemetry=telemetry,
+                    )
+                    executed_stages.append(StageName.S5_ALIGN.value)
+                    telemetry.record_stage_timing("s5_align", int((time.monotonic() - t_s5) * 1000))
+                else:
+                    skipped_stages.append(StageName.S5_ALIGN.value)
 
-            # 5. Stage 5 Align: run if audio_hash changed, primitive_min_dur_ms changed, OR timeline missing/stale
-            need_align = audio_hash_changed or min_dur_changed or not (proj_dir / "05_timeline_compiled.json").is_file()
-            if min_dur_changed and not audio_hash_changed:
-                _invalidate_chapter_checkpoints(proj_dir, ch_target, clear_align=True)
-            if need_align:
-                compile_timeline_file(
-                    proj_dir / "02_script_compiled.json",
-                    voice_manifest_path=proj_dir / "04_voice_manifest.json",
-                    storyboard_compiled_path=proj_dir / "03_storyboard_compiled.json",
-                    provider_name=aligner_provider,
-                    api_url=aligner_url,
-                    fps=fps,
-                    max_cost_usd=max_cost_usd,
-                    prod=prod,
-                    force=False,  # per-chapter checkpoint preserves all other chapters!
-                    out_dir=proj_dir,
-                    provider_override=aligner_provider_override,
+                # 6. Stage 6a Render: run if visual_hash or audio_hash changed (or render manifest missing)
+                need_render = (
+                    visual_hash_changed
+                    or audio_hash_changed
+                    or audio_dur_changed
+                    or not (proj_dir / "06_render_manifest.json").is_file()
                 )
-                executed_stages.append(StageName.S5_ALIGN.value)
-            else:
-                skipped_stages.append(StageName.S5_ALIGN.value)
+                if need_render:
+                    t_s6a = time.monotonic()
+                    compile_render_file(
+                        proj_dir / "03_storyboard_compiled.json",
+                        timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
+                        backend_name=render_stack,
+                        encode_stub_mp4=encode_stub_mp4,
+                        scale=scale,
+                        ai_label_enabled=True,
+                        prod=prod,
+                        allow_degraded=allow_degraded,
+                        force=False,  # per-chapter checkpoint preserves all other chapters!
+                        out_dir=proj_dir,
+                        backend_override=render_backend_override,
+                        telemetry=telemetry,
+                    )
+                    executed_stages.append("s6_render")
+                    telemetry.record_stage_timing("s6_render", int((time.monotonic() - t_s6a) * 1000))
+                else:
+                    skipped_stages.append("s6_render")
 
-            # 6. Stage 6a Render: run if visual_hash or audio_hash changed (or render manifest missing)
-            need_render = (
-                visual_hash_changed
-                or audio_hash_changed
-                or audio_dur_changed
-                or not (proj_dir / "06_render_manifest.json").is_file()
-            )
-            if need_render:
-                compile_render_file(
-                    proj_dir / "03_storyboard_compiled.json",
+                # 7. Stage 6b Global Final Mix & 6-item QA
+                t_s6b = time.monotonic()
+                exp_art, qa_rep = export_final_file(
+                    proj_dir / "06_render_manifest.json",
                     timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
-                    backend_name=render_stack,
-                    encode_stub_mp4=encode_stub_mp4,
-                    scale=scale,
-                    ai_label_enabled=True,
+                    voice_manifest_path=proj_dir / "04_voice_manifest.json",
+                    hardsub=hardsub,
+                    bgm_path=bgm_path,
+                    bgm_gain_db=bgm_gain_db,
                     prod=prod,
                     allow_degraded=allow_degraded,
-                    force=False,  # per-chapter checkpoint preserves all other chapters!
-                    out_dir=proj_dir,
-                    backend_override=render_backend_override,
+                    fail_on_qa=fail_on_qa,
+                    ffmpeg_bin=ffmpeg_bin,
+                    ffprobe_bin=ffprobe_bin,
+                    telemetry=telemetry,
                 )
-                executed_stages.append("s6_render")
-            else:
-                skipped_stages.append("s6_render")
+                executed_stages.append(StageName.S6_EXPORT.value)
+                telemetry.record_stage_timing("s6_export", int((time.monotonic() - t_s6b) * 1000))
+                warnings.extend(exp_art.warnings)
 
-            # 7. Stage 6b Global Final Mix & 6-item QA
-            exp_art, qa_rep = export_final_file(
-                proj_dir / "06_render_manifest.json",
-                timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
-                voice_manifest_path=proj_dir / "04_voice_manifest.json",
-                hardsub=hardsub,
-                bgm_path=bgm_path,
-                bgm_gain_db=bgm_gain_db,
-                prod=prod,
-                allow_degraded=allow_degraded,
-                fail_on_qa=fail_on_qa,
-                ffmpeg_bin=ffmpeg_bin,
-                ffprobe_bin=ffprobe_bin,
-            )
-            executed_stages.append(StageName.S6_EXPORT.value)
-            warnings.extend(exp_art.warnings)
+                # Update job.json state & telemetry.json
+                _update_job_chapter_hashes(
+                    job_state,
+                    script_art=effective_script,
+                    sb_art=effective_sb,
+                    voice_art=voice_art,
+                    dirty_chapters=set(dirty_non_target_chapters),
+                    completed_stages=STAGE_ORDER,
+                )
+                job_state.status = JobStatus.COMPLETED if qa_rep.passed else JobStatus.FAILED
+                _save_job_state(proj_dir, job_state)
+                telemetry.record_event(
+                    "retake_completed",
+                    {
+                        "target_chapter": ch_target,
+                        "executed_stages": executed_stages,
+                        "skipped_stages": skipped_stages,
+                        "qa_passed": qa_rep.passed,
+                    },
+                )
+                telemetry.save(proj_dir / "telemetry.json")
 
-            # Update job.json state
-            _update_job_chapter_hashes(
-                job_state,
-                script_art=effective_script,
-                sb_art=effective_sb,
-                voice_art=voice_art,
-                dirty_chapters=set(dirty_non_target_chapters),
-                completed_stages=STAGE_ORDER,
-            )
-            job_state.status = JobStatus.COMPLETED if qa_rep.passed else JobStatus.FAILED
-            _save_job_state(proj_dir, job_state)
-
-            return RetakeResult(
-                job_id=job_state.job_id,
-                job_dir=proj_dir,
-                target_chapter=ch_target,
-                audio_hash_changed=audio_hash_changed,
-                visual_hash_changed=visual_hash_changed,
-                audio_dur_changed=audio_dur_changed,
-                synced_storyboard=synced_storyboard,
-                dirty_stages=dirty_stages,
-                executed_stages=executed_stages,
-                skipped_stages=skipped_stages,
-                preserved_chapters=preserved_chapters,
-                dirty_non_target_chapters=dirty_non_target_chapters,
-                warnings=warnings,
-                qa_passed=qa_rep.passed,
-                final_mp4_path=proj_dir / exp_art.final_mp4_path,
-                elapsed_s=time.monotonic() - t0,
-            )
+                return RetakeResult(
+                    job_id=job_state.job_id,
+                    job_dir=proj_dir,
+                    target_chapter=ch_target,
+                    audio_hash_changed=audio_hash_changed,
+                    visual_hash_changed=visual_hash_changed,
+                    audio_dur_changed=audio_dur_changed,
+                    synced_storyboard=synced_storyboard,
+                    dirty_stages=dirty_stages,
+                    executed_stages=executed_stages,
+                    skipped_stages=skipped_stages,
+                    preserved_chapters=preserved_chapters,
+                    dirty_non_target_chapters=dirty_non_target_chapters,
+                    warnings=warnings,
+                    qa_passed=qa_rep.passed,
+                    final_mp4_path=proj_dir / exp_art.final_mp4_path,
+                    elapsed_s=time.monotonic() - t0,
+                )
+            except Exception as exc:
+                job_state.status = JobStatus.FAILED
+                _save_job_state(proj_dir, job_state)
+                telemetry.record_exception("retake_chapter", exc)
+                telemetry.save(proj_dir / "telemetry.json")
+                raise
     except JobLockTimeoutError as exc:
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
+    except CostBudgetExceededError as exc:
+        raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
     except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
@@ -1502,12 +1651,14 @@ def retake_chapter(
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         if args.demo:
+            demo_scale = args.scale if args.scale is not None else 0.5
+            demo_hardsub: Optional[bool] = False if args.no_hardsub else None
             res = run_demo(
                 args.job_dir or "jobs/demo_science",
                 fixture_dir=args.fixture_dir,
                 prod=args.prod,
-                hardsub=not args.no_hardsub,
-                scale=args.scale,
+                hardsub=demo_hardsub,
+                scale=demo_scale,
                 bgm_path=args.bgm,
                 bgm_gain_db=args.bgm_gain_db,
             )
@@ -1518,6 +1669,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                     "Specify either --demo, <input.md>, or --job-dir <dir>.",
                 )
             job_dir = args.job_dir or str(Path("jobs") / Path(args.input).stem)
+            run_scale = args.scale if args.scale is not None else 1.0
             res = run_pipeline(
                 job_dir,
                 input_path=args.input,
@@ -1532,7 +1684,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 aligner_provider=args.aligner_provider,
                 aligner_url=args.aligner_url,
                 render_stack=args.render_stack,
-                scale=args.scale,
+                scale=run_scale,
                 fps=args.fps,
                 hardsub=not args.no_hardsub,
                 bgm_path=args.bgm,
@@ -1553,6 +1705,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     else:
         if res.demo_mode and res.demo_replay_notice:
             print(res.demo_replay_notice)
+        for w in res.warnings:
+            if w.startswith("DEMO_HARDSUB_FALLBACK_NO_LIBASS"):
+                print(f"NOTICE: {w}")
         print(
             f"Pipeline OK: job={res.job_id} dir={res.job_dir} "
             f"executed={res.executed_stages} qa_passed={res.qa_passed} ({res.elapsed_s:.2f}s)"
@@ -1620,7 +1775,7 @@ def add_run_subparser(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--aligner-provider", choices=["qwen3_aligner", "synthetic_dev"], default="qwen3_aligner")
     p.add_argument("--aligner-url", type=str, default=None)
     p.add_argument("--render-stack", choices=["playwright-cdp", "stub_dev"], default="playwright-cdp")
-    p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--scale", type=float, default=None, help="Render scale (default 0.5 for --demo, 1.0 for normal run)")
     p.add_argument("--fps", type=int, default=30)
     p.add_argument("--no-hardsub", action="store_true", help="Export master without burned-in hardsubs")
     p.add_argument("--bgm", type=str, default=None, help="Optional BGM audio path")

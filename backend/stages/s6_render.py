@@ -944,6 +944,7 @@ def compile_render_file(
     storyboard_yaml_path: Optional[Path | str] = None,
     layout_repair_fn: Optional[BeatLayoutRepairFn] = None,
     stage3_recompile_fn: Optional[Stage3RecompileFn] = None,
+    telemetry: Optional[TelemetryRecorder] = None,
 ) -> RenderManifestArtifact:
     """High-level entry reading `03_storyboard_compiled.json` + `05_timeline_compiled.json` -> `06_render_manifest.json`."""
     sb_p = Path(storyboard_compiled_path)
@@ -1006,6 +1007,7 @@ def compile_render_file(
         storyboard_yaml_path=Path(storyboard_yaml_path) if storyboard_yaml_path is not None else None,
         layout_repair_fn=layout_repair_fn,
         stage3_recompile_fn=stage3_recompile_fn,
+        telemetry=telemetry,
     )
 
 

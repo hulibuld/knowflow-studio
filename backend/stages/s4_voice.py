@@ -944,6 +944,20 @@ def synthesize_voice_stage(
         ch_warnings = list(tts_res.warnings) + list(qc.warnings)
         all_warnings.extend(ch_warnings)
         total_cost += tts_res.cost_usd
+        if (
+            telemetry is not None
+            and telemetry.cost_guard is not None
+            and tts_res.cost_usd > 0
+            and getattr(provider, "cost_guard", None) is not telemetry.cost_guard
+        ):
+            telemetry.cost_guard.record_actual(
+                category="tts",
+                operation=f"tts_{ch.chapter_id}",
+                provider=tts_res.provider,
+                model=voice_id or "default",
+                actual_usd=tts_res.cost_usd,
+                unit_type="chapters",
+            )
 
         if telemetry is not None:
             for w in ch_warnings:
@@ -1044,6 +1058,8 @@ def synthesize_voice_file(
     strict_linear: bool = False,
     out_dir: Optional[Path | str] = None,
     provider_override: Optional[TtsProvider] = None,
+    cost_guard: Optional[CostGuard] = None,
+    telemetry: Optional[TelemetryRecorder] = None,
 ) -> VoiceManifestArtifact:
     """High-level entry point reading `02_script_compiled.json` and producing `04_voice_manifest.json`."""
     src = Path(script_compiled_path)
@@ -1059,7 +1075,7 @@ def synthesize_voice_file(
         ) from exc
 
     proj_dir = Path(out_dir) if out_dir is not None else src.parent
-    cost_guard = CostGuard(max_cost_usd=max_cost_usd)
+    active_cost_guard = cost_guard if cost_guard is not None else CostGuard(max_cost_usd=max_cost_usd)
 
     if provider_override is not None:
         provider = provider_override
@@ -1068,11 +1084,11 @@ def synthesize_voice_file(
             api_url=api_url,
             model=model,
             pron_strategy=pron_strategy,
-            cost_guard=cost_guard,
+            cost_guard=active_cost_guard,
             allow_local_http=allow_local_http,
         )
     elif provider_name == "edge_tts":
-        provider = EdgeTtsAdapter(cost_guard=cost_guard)
+        provider = EdgeTtsAdapter(cost_guard=active_cost_guard)
     else:
         raise VoiceStageError("TTS_PROVIDER_UNKNOWN", f"Unsupported TTS provider: {provider_name!r}")
 
@@ -1092,6 +1108,7 @@ def synthesize_voice_file(
         consent_proof_sha256=consent_proof_sha256,
         force=force,
         strict_linear=strict_linear,
+        telemetry=telemetry,
     )
 
 

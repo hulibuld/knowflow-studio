@@ -414,5 +414,272 @@ class TestM17CliRetakeAndDemo(unittest.TestCase):
             self.assertEqual(sb_sha_after, sb_sha_before)
 
 
+    def test_09_demo_cli_auto_fallback_no_libass(self) -> None:
+        from unittest import mock
+        from backend.cli.main import main as cli_main
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "demo_nolibass"
+            with mock.patch("backend.stages.orchestrator.check_ffmpeg_has_libass", return_value=False):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc = cli_main(["run", "--demo", "--job-dir", str(proj), "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["qa_passed"])
+            self.assertTrue(payload["demo_mode"])
+            self.assertTrue(
+                any(w.startswith("DEMO_HARDSUB_FALLBACK_NO_LIBASS") for w in payload["warnings"]),
+                f"Expected fallback warning, got: {payload['warnings']}",
+            )
+            self.assertTrue((proj / "final.mp4").is_file())
+            self.assertTrue((proj / "captions.ass").is_file())
+            self.assertTrue((proj / "captions.srt").is_file())
+
+    def test_10_cross_stage_cost_budget_and_retake_telemetry(self) -> None:
+        from backend.providers.asr.base import AlignerResult, AsrAlignerProvider
+        from backend.providers.asr import SyntheticDevAlignerAdapter
+
+        class _CostedTtsProvider(_SpyTtsProvider):
+            def __init__(self, cost_per_chapter: float) -> None:
+                super().__init__()
+                self._cost = cost_per_chapter
+
+            def synthesize_chapter(self, *args, **kwargs):
+                res = super().synthesize_chapter(*args, **kwargs)
+                from dataclasses import replace as _dc_replace
+                return _dc_replace(res, cost_usd=self._cost)
+
+        class _CostedAlignerProvider(AsrAlignerProvider):
+            name = "costed_dev"
+            dev_only = True
+
+            def __init__(self, cost_per_chapter: float) -> None:
+                self._inner = SyntheticDevAlignerAdapter()
+                self._cost = cost_per_chapter
+
+            def align_chapter(self, *args, **kwargs) -> AlignerResult:
+                res = self._inner.align_chapter(*args, **kwargs)
+                return AlignerResult(
+                    provider=res.provider,
+                    model=res.model,
+                    tokens=res.tokens,
+                    cost_usd=self._cost,
+                    warnings=res.warnings,
+                )
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Cross-stage budget enforcement: S4 spends 0.60 + S5 tries 0.60 > 1.00 -> FAIL!
+            proj_over = Path(td) / "over_budget"
+            proj_over.mkdir()
+            shutil.copy2(Path("fixtures/demo_science/01_source.md"), proj_over / "01_source.md")
+            shutil.copy2(Path("fixtures/demo_science/02_script.md"), proj_over / "02_script.md")
+            shutil.copy2(Path("fixtures/demo_science/03_storyboard.yaml"), proj_over / "03_storyboard.yaml")
+            with self.assertRaises(PipelineError) as ctx:
+                run_pipeline(
+                    proj_over,
+                    until_stage="s5_align",
+                    max_cost_usd=1.00,
+                    voice_provider_override=_CostedTtsProvider(0.30),
+                    aligner_provider_override=_CostedAlignerProvider(0.30),
+                )
+            self.assertEqual(ctx.exception.code, "COST_BUDGET_EXCEEDED")
+            job_over = json.loads((proj_over / "job.json").read_text(encoding="utf-8"))
+            self.assertEqual(job_over["status"], "failed")
+            tel_over = json.loads((proj_over / "telemetry.json").read_text(encoding="utf-8"))
+            self.assertAlmostEqual(tel_over["cost"]["spent_usd"], 1.20, places=4)
+
+            # 2. Within budget (1.50): S4 (0.60) + S5 (0.60) = 1.20 recorded in telemetry.json
+            proj_ok = Path(td) / "within_budget"
+            proj_ok.mkdir()
+            shutil.copy2(Path("fixtures/demo_science/01_source.md"), proj_ok / "01_source.md")
+            shutil.copy2(Path("fixtures/demo_science/02_script.md"), proj_ok / "02_script.md")
+            shutil.copy2(Path("fixtures/demo_science/03_storyboard.yaml"), proj_ok / "03_storyboard.yaml")
+            run_pipeline(
+                proj_ok,
+                max_cost_usd=1.50,
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                scale=0.5,
+                hardsub=False,
+                voice_provider_override=_CostedTtsProvider(0.30),
+                aligner_provider_override=_CostedAlignerProvider(0.30),
+            )
+            tel_ok = json.loads((proj_ok / "telemetry.json").read_text(encoding="utf-8"))
+            self.assertAlmostEqual(tel_ok["cost"]["spent_usd"], 1.20, places=4)
+            event_types = {e["event_type"] for e in tel_ok["events"]}
+            self.assertIn("s4_chapter_synthesized", event_types)
+            self.assertIn("s5_chapter_aligned", event_types)
+            self.assertIn("s6_render_chapter_done", event_types)
+            self.assertIn("s6_export_complete", event_types)
+
+            # 3. retake_chapter also persists telemetry.json with retake_completed event
+            (proj_ok / "telemetry.json").unlink()
+            sb_p = proj_ok / "03_storyboard.yaml"
+            sb_p.write_text(
+                sb_p.read_text(encoding="utf-8").replace("瑞利散射核心机制", "瑞利散射更新"),
+                encoding="utf-8",
+            )
+            retake_chapter(
+                proj_ok,
+                chapter_id="ch01",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                scale=0.5,
+                hardsub=False,
+                voice_provider_override=_FailIfCalledTtsProvider(),
+            )
+            self.assertTrue((proj_ok / "telemetry.json").is_file())
+            tel_rt = json.loads((proj_ok / "telemetry.json").read_text(encoding="utf-8"))
+            rt_events = {e["event_type"] for e in tel_rt["events"]}
+            self.assertIn("retake_completed", rt_events)
+
+    def test_11_job_status_failed_on_error_and_atomic_retake_tts(self) -> None:
+        class _BoomTtsProvider(TtsProvider):
+            name = "boom_dev"
+
+            def synthesize_chapter(self, *args, **kwargs):
+                raise RuntimeError("Simulated mid-synthesis TTS crash")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. run_pipeline missing 02_script.md -> job.json transitions to failed (not stuck running)
+            empty_proj = Path(td) / "empty_proj"
+            empty_proj.mkdir()
+            with self.assertRaises(PipelineError) as ctx:
+                run_pipeline(empty_proj, from_stage="s2_script", until_stage="s2_script")
+            self.assertEqual(ctx.exception.code, "PIPELINE_SCRIPT_REQUIRED")
+            job_err = json.loads((empty_proj / "job.json").read_text(encoding="utf-8"))
+            self.assertEqual(job_err["status"], "failed")
+            self.assertTrue((empty_proj / "telemetry.json").is_file())
+
+            # 2. run_demo error -> job.json transitions to failed
+            demo_err = Path(td) / "demo_err"
+            with self.assertRaises(PipelineError):
+                run_demo(demo_err, hardsub=False, scale=0.5, bgm_path=Path(td) / "nonexistent_bgm.wav")
+            job_demo_err = json.loads((demo_err / "job.json").read_text(encoding="utf-8"))
+            self.assertEqual(job_demo_err["status"], "failed")
+
+            # 3. retake_chapter isolated TTS crash leaves 04_voice_manifest.json & all WAVs 100% intact
+            proj = Path(td) / "atomic_retake"
+            run_demo(proj, hardsub=False, scale=0.5)
+            vm_before = (proj / "04_voice_manifest.json").read_text(encoding="utf-8")
+            ch01_wav_before = sha256_file(proj / "audio" / "ch01.wav")
+            ch02_wav_before = sha256_file(proj / "audio" / "ch02.wav")
+
+            sc_p = proj / "02_script.md"
+            sc_p.write_text(
+                sc_p.read_text(encoding="utf-8").replace("到了黄昏日落", "到了傍晚日落"),
+                encoding="utf-8",
+            )
+            with self.assertRaises(Exception):
+                retake_chapter(
+                    proj,
+                    chapter_id="ch02",
+                    aligner_provider="synthetic_dev",
+                    render_stack="stub_dev",
+                    encode_stub_mp4=True,
+                    scale=0.5,
+                    hardsub=False,
+                    voice_provider_override=_BoomTtsProvider(),
+                )
+            # job.json must be failed (not stuck running)
+            job_rt_err = json.loads((proj / "job.json").read_text(encoding="utf-8"))
+            self.assertEqual(job_rt_err["status"], "failed")
+            # 04_voice_manifest.json and BOTH wavs must remain untouched!
+            self.assertEqual((proj / "04_voice_manifest.json").read_text(encoding="utf-8"), vm_before)
+            self.assertEqual(sha256_file(proj / "audio" / "ch01.wav"), ch01_wav_before)
+            self.assertEqual(sha256_file(proj / "audio" / "ch02.wav"), ch02_wav_before)
+
+    def test_12_round4_audit_hardening(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Symlinked audio/ dir in retake_chapter MUST be rejected before os.replace
+            proj_sym = Path(td) / "proj_sym_audio"
+            run_demo(proj_sym, hardsub=False, scale=0.5)
+            ext_audio = Path(td) / "ext_audio"
+            shutil.move(str(proj_sym / "audio"), str(ext_audio))
+            (proj_sym / "audio").symlink_to(ext_audio)
+            ext_wav_before = sha256_file(ext_audio / "ch01.wav")
+
+            sc_p = proj_sym / "02_script.md"
+            sc_p.write_text(
+                sc_p.read_text(encoding="utf-8").replace("晴朗的白天天空", "万里无云的白天天空"),
+                encoding="utf-8",
+            )
+            with self.assertRaises(PipelineError) as sym_ctx:
+                retake_chapter(
+                    proj_sym,
+                    chapter_id="ch01",
+                    aligner_provider="synthetic_dev",
+                    render_stack="stub_dev",
+                    encode_stub_mp4=True,
+                    scale=0.5,
+                    hardsub=False,
+                    voice_provider_override=_SpyTtsProvider(),
+                )
+            self.assertIn(sym_ctx.exception.code, {"PIPELINE_SYMLINK_FORBIDDEN", "PIPELINE_PATH_ESCAPE"})
+            self.assertEqual(sha256_file(ext_audio / "ch01.wav"), ext_wav_before)
+
+            # 2. Manifest write failure after os.replace MUST roll back audio/<ch>.wav
+            proj_rb = Path(td) / "proj_rollback"
+            run_demo(proj_rb, hardsub=False, scale=0.5)
+            wav_before = sha256_file(proj_rb / "audio" / "ch01.wav")
+            vm_before = (proj_rb / "04_voice_manifest.json").read_text(encoding="utf-8")
+            sc_rb = proj_rb / "02_script.md"
+            sc_rb.write_text(
+                sc_rb.read_text(encoding="utf-8").replace("晴朗的白天天空", "深秋晴朗的白天天空"),
+                encoding="utf-8",
+            )
+            from backend.stages import orchestrator as _orch
+            real_write_json = _orch.atomic_write_json
+
+            def _fail_on_voice_manifest(path, data, *args, **kwargs):
+                if Path(path).name == "04_voice_manifest.json":
+                    raise OSError("Simulated disk full writing 04_voice_manifest.json")
+                return real_write_json(path, data, *args, **kwargs)
+
+            with mock.patch("backend.stages.orchestrator.atomic_write_json", side_effect=_fail_on_voice_manifest):
+                with self.assertRaises(OSError):
+                    retake_chapter(
+                        proj_rb,
+                        chapter_id="ch01",
+                        aligner_provider="synthetic_dev",
+                        render_stack="stub_dev",
+                        encode_stub_mp4=True,
+                        scale=0.5,
+                        hardsub=False,
+                        voice_provider_override=_SpyTtsProvider(),
+                    )
+            self.assertEqual(sha256_file(proj_rb / "audio" / "ch01.wav"), wav_before)
+            self.assertEqual((proj_rb / "04_voice_manifest.json").read_text(encoding="utf-8"), vm_before)
+
+            # 3. until_stage="s6_render" MUST NOT mark s6_export as "clean" in job.json
+            proj_r = Path(td) / "proj_until_render"
+            proj_r.mkdir()
+            shutil.copy2(Path("fixtures/demo_science/01_source.md"), proj_r / "01_source.md")
+            shutil.copy2(Path("fixtures/demo_science/02_script.md"), proj_r / "02_script.md")
+            shutil.copy2(Path("fixtures/demo_science/03_storyboard.yaml"), proj_r / "03_storyboard.yaml")
+            run_pipeline(
+                proj_r,
+                until_stage="s6_render",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                scale=0.5,
+                voice_provider_override=_SpyTtsProvider(),
+            )
+            job_r = json.loads((proj_r / "job.json").read_text(encoding="utf-8"))
+            self.assertNotEqual(job_r["chapters"]["ch01"]["stage_status"].get("s6_export"), "clean")
+            self.assertFalse((proj_r / "final.mp4").exists())
+
+            # 4. Re-running run_pipeline with a new max_cost_usd updates job.json.max_cost_usd
+            run_pipeline(proj_r, until_stage="s2_script", max_cost_usd=10.0)
+            self.assertEqual(json.loads((proj_r / "job.json").read_text(encoding="utf-8"))["max_cost_usd"], 10.0)
+            run_pipeline(proj_r, until_stage="s2_script", max_cost_usd=0.5)
+            self.assertEqual(json.loads((proj_r / "job.json").read_text(encoding="utf-8"))["max_cost_usd"], 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

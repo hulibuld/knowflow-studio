@@ -531,6 +531,21 @@ def compile_timeline_stage(
             prod=prod,
         )
 
+        if (
+            telemetry is not None
+            and telemetry.cost_guard is not None
+            and align_res.cost_usd > 0
+            and getattr(provider, "cost_guard", None) is not telemetry.cost_guard
+        ):
+            telemetry.cost_guard.record_actual(
+                category="asr",
+                operation=f"align_{ch_id}",
+                provider=align_res.provider,
+                model=align_res.model,
+                actual_usd=align_res.cost_usd,
+                unit_type="chapters",
+            )
+
         ch_align = align_chapter_spans(
             chapter_id=ch_id,
             beat_order=beat_order,
@@ -693,6 +708,8 @@ def compile_timeline_file(
     force: bool = False,
     out_dir: Optional[Path | str] = None,
     provider_override: Optional[AsrAlignerProvider] = None,
+    cost_guard: Optional[CostGuard] = None,
+    telemetry: Optional[TelemetryRecorder] = None,
 ) -> TimelineCompiledArtifact:
     """High-level entry point reading `02_script_compiled.json` + `04_voice_manifest.json` -> `05_timeline_compiled.json`."""
     script_p = Path(script_compiled_path)
@@ -751,7 +768,7 @@ def compile_timeline_file(
             "SUBTITLE_STYLE_INVALID", f"Failed to load subtitle_style.json: {exc}"
         ) from exc
 
-    cost_guard = CostGuard(max_cost_usd=max_cost_usd)
+    active_cost_guard = cost_guard if cost_guard is not None else CostGuard(max_cost_usd=max_cost_usd)
     if provider_override is not None:
         provider = provider_override
     elif provider_name == "qwen3_aligner":
@@ -759,7 +776,7 @@ def compile_timeline_file(
             api_url=api_url,
             api_key=api_key,
             model=model,
-            cost_guard=cost_guard,
+            cost_guard=active_cost_guard,
             allow_local_http=allow_local_http,
         )
     elif provider_name == "synthetic_dev":
@@ -781,6 +798,7 @@ def compile_timeline_file(
         prod=prod,
         strict_align=strict_align,
         force=force,
+        telemetry=telemetry,
     )
 
 
