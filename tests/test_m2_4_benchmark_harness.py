@@ -342,5 +342,41 @@ class TestM24BenchmarkHarness(unittest.TestCase):
                 run_benchmark_suite(benchmarks_dir=b_copy)
             self.assertEqual(ctx_big.exception.code, "BENCHMARK_FILE_TOO_LARGE")
 
+    def test_07_external_review_cps_alignment_and_fixture_disclaimer(self) -> None:
+        # 1. High-CPS style profile (7.0 chars/s): 22-char beat is 3143ms < 3500ms -> BOTH Stage-2 fails AND short_beat_violations == 1
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            b_copy = root / "bench_copy"
+            shutil.copytree(Path("benchmarks"), b_copy)
+            ws_p = b_copy / "style_profile" / "writing_style.yaml"
+            ws_txt = ws_p.read_text(encoding="utf-8")
+            if "target_chars_per_sec:" in ws_txt:
+                import re as _re
+                ws_txt = _re.sub(r"target_chars_per_sec:\s*[0-9.]+", "target_chars_per_sec: 7.0", ws_txt)
+            else:
+                ws_txt = ws_txt.rstrip() + "\ntarget_chars_per_sec: 7.0\n"
+            ws_p.write_text(ws_txt, encoding="utf-8")
+
+            # Replace b01 in knowflow_script.md with exactly 22 spoken Chinese chars (4583ms @4.8cps, 3143ms @7.0cps)
+            kf_script_p = b_copy / "cases" / "01_economics_data" / "knowflow_script.md"
+            orig_script = kf_script_p.read_text(encoding="utf-8")
+            lines = orig_script.splitlines()
+            for idx, ln in enumerate(lines):
+                if ln.strip() == "### Beat [b01]":
+                    lines[idx + 1] = "十三年间全球太阳能光伏成本大幅下降达八成九。"  # 22 chars (21 spoken chars = 3000ms @7.0cps, 4375ms @4.8cps)
+                    break
+            kf_script_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            rep = run_benchmark_suite(benchmarks_dir=b_copy, corpus_ids=["01_economics_data"])
+            eng = rep["corpora"][0]["arms"]["knowflow_styled"]["engineering"]
+            self.assertFalse(eng["stage2_compile_pass"])
+            self.assertIn("BEAT_TOO_SHORT", eng["stage2_errors"][0])
+            self.assertEqual(eng["short_beat_violations"], 1)
+
+        # 2. Markdown report explicitly discloses static offline fixture scope for benchmark_v1
+        demo_md = Path("examples/demo_runs/benchmark_v1/benchmark_report.md").read_text(encoding="utf-8")
+        self.assertIn("Static Offline Fixtures", demo_md)
+        self.assertIn("paired live LLM generations", demo_md)
+
 if __name__ == "__main__":
     unittest.main()

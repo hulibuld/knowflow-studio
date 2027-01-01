@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2027-01-01T15:02:17Z",
+  "generated_at": "2027-01-01T15:20:10Z",
   "execution_mode": "offline_deterministic",
   "style_profile": {
     "profile_name": "knowflow_bench_editorial",
@@ -44,7 +44,7 @@
             "style_profile_applied": true,
             "effective_visual_change_s": 3.5,
             "rhythm_clamped_to_floor": true,
-            "elapsed_ms": 22.16,
+            "elapsed_ms": 28.02,
             "input_digest": "6e69767c44e2cf58"
           },
           "fidelity": {
@@ -143,7 +143,7 @@
             "style_profile_applied": false,
             "effective_visual_change_s": 4.5,
             "rhythm_clamped_to_floor": false,
-            "elapsed_ms": 12.84,
+            "elapsed_ms": 12.76,
             "input_digest": "96662183f7ab4d7a"
           },
           "fidelity": {
@@ -244,7 +244,7 @@
             "style_profile_applied": true,
             "effective_visual_change_s": 3.5,
             "rhythm_clamped_to_floor": true,
-            "elapsed_ms": 12.79,
+            "elapsed_ms": 12.75,
             "input_digest": "3163933ee692b4a2"
           },
           "fidelity": {
@@ -340,7 +340,7 @@
             "style_profile_applied": false,
             "effective_visual_change_s": 4.5,
             "rhythm_clamped_to_floor": false,
-            "elapsed_ms": 11.33,
+            "elapsed_ms": 11.34,
             "input_digest": "118fa65bcbb72e29"
           },
           "fidelity": {
@@ -435,7 +435,7 @@
             "style_profile_applied": true,
             "effective_visual_change_s": 3.5,
             "rhythm_clamped_to_floor": true,
-            "elapsed_ms": 12.82,
+            "elapsed_ms": 12.65,
             "input_digest": "167d596db1055d5a"
           },
           "fidelity": {
@@ -535,7 +535,7 @@
             "style_profile_applied": false,
             "effective_visual_change_s": 4.5,
             "rhythm_clamped_to_floor": false,
-            "elapsed_ms": 12.8,
+            "elapsed_ms": 12.39,
             "input_digest": "e918e8fde4bef52c"
           },
           "fidelity": {

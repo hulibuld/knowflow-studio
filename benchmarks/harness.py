@@ -498,6 +498,7 @@ def _evaluate_containment_and_layout(
     script_md: str,
     sb_plain: Dict[str, Any],
     script_compiled: Optional[Dict[str, Any]] = None,
+    chars_per_sec: float = 4.8,
 ) -> Dict[str, Any]:
     try:
         parsed_chapters = parse_script_markdown(script_md)
@@ -506,18 +507,10 @@ def _evaluate_containment_and_layout(
 
     spoken_map: Dict[Tuple[str, str], str] = {}
     proper_nouns_map: Dict[Tuple[str, str], List[str]] = {}
-    short_beat_count = 0
-    total_beats = 0
-    for ch in parsed_chapters:
-        for bt in ch.beats:
-            total_beats += 1
-            spoken_map[(ch.chapter_id, bt.beat_id)] = bt.raw_text
-            proper_nouns_map[(ch.chapter_id, bt.beat_id)] = []
-            est_ms = estimate_beat_duration_ms(bt.raw_text, speed=1.0)
-            if est_ms < int(MIN_VISUAL_CHANGE_S * 1000) and not bt.allow_fast:
-                short_beat_count += 1
+    compiled_est_ms_map: Dict[Tuple[str, str], int] = {}
 
-    # Prefer Stage-2 compiled `spoken` + `pron_overrides` so Containment matches Stage-3 100% identically
+    # Prefer Stage-2 compiled `spoken`, `pron_overrides`, and `est_dur_ms` so Containment & short-beat
+    # violations match Stage-2/Stage-3 100% identically (including style_cfg.target_chars_per_sec & TN).
     if isinstance(script_compiled, dict):
         for ch in script_compiled.get("chapters") or []:
             if not isinstance(ch, dict):
@@ -533,6 +526,27 @@ def _evaluate_containment_and_layout(
                     for ov in (bt.get("pron_overrides") or [])
                     if isinstance(ov, dict) and ov.get("target")
                 ]
+                raw_est = bt.get("est_dur_ms")
+                if not isinstance(raw_est, bool) and isinstance(raw_est, (int, float)):
+                    compiled_est_ms_map[(ch_id, b_id)] = int(raw_est)
+
+    short_beat_count = 0
+    total_beats = 0
+    min_beat_dur_ms = round(MIN_VISUAL_CHANGE_S * 1000)
+    for ch in parsed_chapters:
+        for bt in ch.beats:
+            total_beats += 1
+            key = (ch.chapter_id, bt.beat_id)
+            if key not in spoken_map:
+                spoken_map[key] = bt.raw_text
+            if key not in proper_nouns_map:
+                proper_nouns_map[key] = []
+            est_ms = compiled_est_ms_map.get(
+                key,
+                estimate_beat_duration_ms(bt.raw_text, chars_per_sec=chars_per_sec, speed=1.0),
+            )
+            if est_ms < min_beat_dur_ms and not bt.allow_fast:
+                short_beat_count += 1
 
     ratios: List[float] = []
     pass_count = 0
@@ -677,6 +691,7 @@ def _evaluate_single_arm(
         script_md=script_md,
         sb_plain=sb_plain,
         script_compiled=compiled_for_containment,
+        chars_per_sec=style_cfg.target_chars_per_sec,
     )
 
     mean_human = round(sum(checklist_scores.values()) / len(checklist_scores), 2)
@@ -837,6 +852,7 @@ def render_benchmark_markdown(report: Dict[str, Any]) -> str:
             "1. **Fixed Public Corpora**: All 3 domains (`01_economics_data`, `02_history_timeline`, `03_social_science_lit`) use fixed public-domain / textbook-verified source texts stored under `benchmarks/corpus/`.",
             "2. **Deterministic Gate Engine**: Every arm is compiled and scored through KnowFlow's real Stage-2 (`s2_script_compiler.py`) and Stage-3 (`s3_storyboard_compiler.py`) compilers, `validate_data_chart_grounding`, `validate_layout_diversity`, and `compute_3gram_containment` (matching Stage-3 `validate_beat_containment` and explicitly exempting valid `evidence_doc.quote_body`).",
             f"3. **Single-Rater Limitation**: Human checklist ratings (`1–5` across 5 dimensions) are recorded by a single evaluator (`rater_count={chk['rater_count']}`, `single_rater_limitation={chk['single_rater_limitation']}`). They provide structured qualitative context rather than a statistically powered multi-rater user study.",
+            "4. **Static Offline Fixtures (`benchmark_v1` Scope)**: The checked-in cases under `benchmarks/cases/` (including the Naive Baseline's 0.0% fact fidelity) are hand-authored static offline control fixtures designed to verify deterministic compiler-gate discrimination and scoring reproducibility. Before publishing comparative claims about live model or system quality, replace these static fixtures with paired live LLM generations.",
             "",
         ]
     )

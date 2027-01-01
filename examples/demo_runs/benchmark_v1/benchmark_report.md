@@ -1,6 +1,6 @@
 # KnowFlow Studio 3-Domain Public Corpus Benchmark Report
 
-- **Generated at**: `2027-01-01T15:02:17Z`
+- **Generated at**: `2027-01-01T15:20:10Z`
 - **Execution mode**: `offline_deterministic` (deterministic Stage-2/Stage-3 compilers & gate calculators on fixed public corpora; no live LLM API calls)
 - **Style profile applied (`knowflow_styled`)**: `knowflow_bench_editorial` (`estimated_visual_change_s=2.8s` -> clamped `effective_visual_change_s=3.5s`)
 - **Human checklist caveat**: `single_rater_limitation=True` (`rater_count=1`) — Structured 5-dimension checklist evaluated by a single rater (N=1) on fixed public corpora. Scores are subject to single-evaluator bias and do not constitute a statistically powered multi-rater user study; use alongside deterministic engineering/fidelity/containment metrics.
@@ -34,3 +34,4 @@
 1. **Fixed Public Corpora**: All 3 domains (`01_economics_data`, `02_history_timeline`, `03_social_science_lit`) use fixed public-domain / textbook-verified source texts stored under `benchmarks/corpus/`.
 2. **Deterministic Gate Engine**: Every arm is compiled and scored through KnowFlow's real Stage-2 (`s2_script_compiler.py`) and Stage-3 (`s3_storyboard_compiler.py`) compilers, `validate_data_chart_grounding`, `validate_layout_diversity`, and `compute_3gram_containment` (matching Stage-3 `validate_beat_containment` and explicitly exempting valid `evidence_doc.quote_body`).
 3. **Single-Rater Limitation**: Human checklist ratings (`1–5` across 5 dimensions) are recorded by a single evaluator (`rater_count=1`, `single_rater_limitation=True`). They provide structured qualitative context rather than a statistically powered multi-rater user study.
+4. **Static Offline Fixtures (`benchmark_v1` Scope)**: The checked-in cases under `benchmarks/cases/` (including the Naive Baseline's 0.0% fact fidelity) are hand-authored static offline control fixtures designed to verify deterministic compiler-gate discrimination and scoring reproducibility. Before publishing comparative claims about live model or system quality, replace these static fixtures with paired live LLM generations.
