@@ -16,6 +16,14 @@ from backend.ref.analyze_account import (
     analyze_account_transcripts,
 )
 from backend.ref.analyze_video import analyze_video_file
+from backend.ref.analyze_visual import (
+    DEFAULT_MAX_FRAMES,
+    DEFAULT_MAX_LONG_EDGE,
+    DEFAULT_SAMPLE_INTERVAL_S,
+    DEFAULT_SCDET_THRESHOLD,
+    RefVisualError,
+    analyze_visual_video,
+)
 from backend.ref.manifest import (
     RefManifestError,
     load_import_manifest,
@@ -191,10 +199,71 @@ def _cmd_ref_analyze_video(args: argparse.Namespace) -> int:
     return 0
 
 
+
+
+def _cmd_ref_analyze_visual(args: argparse.Namespace) -> int:
+    try:
+        res = analyze_visual_video(
+            Path(args.video_path),
+            output_dir=Path(args.output_dir) if args.output_dir else None,
+            output_path=Path(args.output) if args.output else None,
+            transcript_path=Path(args.transcript) if args.transcript else None,
+            profile_name=args.profile_name,
+            vlm_backend=args.vlm_backend,
+            prod=bool(args.prod),
+            max_cost_usd=args.max_cost_usd,
+            interval_s=args.interval_s,
+            max_frames=args.max_frames,
+            max_long_edge=args.max_long_edge,
+            scdet_threshold=args.scdet_threshold,
+            keep_frames=bool(args.keep_frames),
+            manifest_path=Path(args.manifest) if args.manifest else None,
+            item_id=args.item_id,
+        )
+    except (RefVisualError, RefAnalysisError, RefManifestError) as exc:
+        return _emit_error(exc.code, exc.message, as_json=bool(args.json))
+    except CostBudgetExceededError as exc:
+        return _emit_error(getattr(exc, "code", "COST_BUDGET_EXCEEDED"), str(exc), as_json=bool(args.json))
+    except ValueError as exc:
+        return _emit_error("REF_INVALID_ARGUMENT", str(exc), as_json=bool(args.json))
+
+    payload: Dict[str, Any] = {
+        "ok": True,
+        "source_path": str(res.source_path),
+        "output_dir": str(res.output_dir),
+        "visual_rhythm_path": str(res.visual_rhythm_path),
+        "visual_analysis_path": str(res.visual_analysis_path),
+        "duration_s": res.duration_s,
+        "frame_count": res.frame_count,
+        "uniform_frame_count": res.uniform_frame_count,
+        "scdet_frame_count": res.scdet_frame_count,
+        "estimated_visual_change_s": res.estimated_visual_change_s,
+        "clamped_visual_change_s": res.clamped_visual_change_s,
+        "rhythm_clamped_to_floor": res.rhythm_clamped_to_floor,
+        "vlm_provider": res.vlm_provider,
+        "vlm_model": res.vlm_model,
+        "cost_usd": res.cost_usd,
+        "manifest_updated": res.manifest_updated,
+        "warnings": res.warnings,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"Visual Analysis OK: {res.visual_rhythm_path} | frames={res.frame_count} "
+            f"(uniform={res.uniform_frame_count}, scdet={res.scdet_frame_count}) "
+            f"| est={res.estimated_visual_change_s}s -> clamped={res.clamped_visual_change_s}s "
+            f"| cost=${res.cost_usd:.4f}"
+        )
+        for w in res.warnings:
+            print(f"  WARN: {w}")
+    return 0
+
+
 def add_ref_subparser(subparsers: argparse._SubParsersAction) -> None:
     p_ref = subparsers.add_parser(
         "ref",
-        help="Platform-agnostic local reference import & analysis (`import-manifest`, `status`, `analyze-account`, `analyze-video`)",
+        help="Platform-agnostic local reference import & analysis (`import-manifest`, `status`, `analyze-account`, `analyze-video`, `analyze-visual`)",
     )
     ref_sub = p_ref.add_subparsers(dest="ref_command", required=True)
 
@@ -251,3 +320,26 @@ def add_ref_subparser(subparsers: argparse._SubParsersAction) -> None:
     p_vid.add_argument("--item-id", type=str, default=None, help="Optional explicit item_id in import_manifest.json")
     p_vid.add_argument("--json", action="store_true", help="Emit JSON output")
     p_vid.set_defaults(func=_cmd_ref_analyze_video)
+
+    p_vis = ref_sub.add_parser(
+        "analyze-visual",
+        help="Sample uniform + FFmpeg scdet frames (<=60, <=768px), probe Vision, and emit visual_rhythm.yaml",
+    )
+    p_vis.add_argument("video_path", type=str, help="Path to local video file (.mp4/.mkv/.mov/.webm)")
+    vis_out_grp = p_vis.add_mutually_exclusive_group()
+    vis_out_grp.add_argument("--output-dir", type=str, default=None, help="Output directory for visual_rhythm.yaml & visual_analysis.json (usable as --style-profile)")
+    vis_out_grp.add_argument("--output", type=str, default=None, help="Explicit output path for visual_rhythm.yaml")
+    p_vis.add_argument("--transcript", type=str, default=None, help="Optional transcript.json from analyze-video for ASR-aligned pacing")
+    p_vis.add_argument("--profile-name", type=str, default=None, help="Optional profile_name in visual_rhythm.yaml")
+    p_vis.add_argument("--vlm-backend", type=str, default=None, help="Override KNOWFLOW_VLM_BACKEND (openai_compat, dev_stub)")
+    p_vis.add_argument("--max-cost-usd", type=float, default=None, help="Maximum allowed USD spend for Vision probe + VLM analysis")
+    p_vis.add_argument("--prod", action="store_true", help="Production mode (forbids dev_stub VLM)")
+    p_vis.add_argument("--interval-s", type=float, default=DEFAULT_SAMPLE_INTERVAL_S, help=f"Primary uniform frame sampling interval in seconds (default: {DEFAULT_SAMPLE_INTERVAL_S})")
+    p_vis.add_argument("--max-frames", type=int, default=DEFAULT_MAX_FRAMES, help=f"Maximum total sampled frames (1-{DEFAULT_MAX_FRAMES}, default: {DEFAULT_MAX_FRAMES})")
+    p_vis.add_argument("--max-long-edge", type=int, default=DEFAULT_MAX_LONG_EDGE, help=f"Maximum frame long edge in pixels (128-{DEFAULT_MAX_LONG_EDGE}, default: {DEFAULT_MAX_LONG_EDGE})")
+    p_vis.add_argument("--scdet-threshold", type=float, default=DEFAULT_SCDET_THRESHOLD, help=f"FFmpeg scdet threshold (default: {DEFAULT_SCDET_THRESHOLD})")
+    p_vis.add_argument("--keep-frames", action="store_true", help="Keep downscaled sampled JPEG frames in output_dir/frames/")
+    p_vis.add_argument("--manifest", type=str, default=None, help="Optional import_manifest.json to update item status to analyzed")
+    p_vis.add_argument("--item-id", type=str, default=None, help="Optional explicit item_id in import_manifest.json")
+    p_vis.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_vis.set_defaults(func=_cmd_ref_analyze_visual)

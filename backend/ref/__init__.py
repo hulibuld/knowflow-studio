@@ -35,6 +35,26 @@ from .manifest import (
     scan_and_update_manifest,
 )
 
+from backend.ref.analyze_visual import (
+    DEFAULT_MAX_FRAMES,
+    DEFAULT_MAX_LONG_EDGE,
+    DEFAULT_SAMPLE_INTERVAL_S,
+    DevStubVisionClient,
+    OpenAICompatVisionClient,
+    RefVisualError,
+    SampledFrame,
+    VisionProbeResult,
+    VisualAnalysisClient,
+    VisualAnalysisResult,
+    VisualVlmOutput,
+    analyze_visual_video,
+    create_vlm_client,
+    detect_scdet_timestamps,
+    extract_sampled_frames,
+    plan_sample_timestamps,
+    probe_video_duration_s,
+)
+
 __all__ = [
     "AUDIO_EXTENSIONS",
     "AccountAnalysisResult",
@@ -64,4 +84,21 @@ __all__ = [
     "parse_transcript_text",
     "render_transcript_srt",
     "scan_and_update_manifest",
+    "DEFAULT_MAX_FRAMES",
+    "DEFAULT_MAX_LONG_EDGE",
+    "DEFAULT_SAMPLE_INTERVAL_S",
+    "DevStubVisionClient",
+    "OpenAICompatVisionClient",
+    "RefVisualError",
+    "SampledFrame",
+    "VisionProbeResult",
+    "VisualAnalysisClient",
+    "VisualAnalysisResult",
+    "VisualVlmOutput",
+    "analyze_visual_video",
+    "create_vlm_client",
+    "detect_scdet_timestamps",
+    "extract_sampled_frames",
+    "plan_sample_timestamps",
+    "probe_video_duration_s",
 ]
