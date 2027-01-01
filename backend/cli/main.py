@@ -15,6 +15,7 @@ from backend.stages.s2_script_compiler import add_compile_script_subparser
 from backend.stages.s3_storyboard_compiler import add_compile_storyboard_subparser
 from backend.stages.s4_voice import add_voice_subparser
 from backend.stages.s5_timeline_compiler import add_align_subparser
+from backend.stages.s6_edit_qa_export import add_export_subparser
 from backend.stages.s6_render import add_render_subparser
 
 
@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_voice_subparser(subparsers)
     add_align_subparser(subparsers)
     add_render_subparser(subparsers)
+    add_export_subparser(subparsers)
 
     p_doc = subparsers.add_parser("doctor", help="Run HardwareProbe v2 & FFmpeg/cache diagnostics")
     p_doc.add_argument("--cache-dir", type=str, default=None, help="Override cache dir")
