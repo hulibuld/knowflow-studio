@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import unicodedata
 import uuid
 import zipfile
 
@@ -98,9 +99,17 @@ def search_visual_registry(
     return [item[2] for item in scored[:top_k]]
 
 
+_WIN_RESERVED_NAME_RE = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$", re.IGNORECASE)
+_FORBIDDEN_SEGMENT_CHAR_RE = re.compile(r'[<>:"|?*\x7f]')
+
+
+def _normalize_relpath_key(rel_posix: str) -> str:
+    return unicodedata.normalize("NFC", rel_posix).casefold()
+
+
 def _validate_zip_member_relpath(raw_name: str) -> Path:
-    """Validate a ZIP member path against zip-slip, absolute paths, drive prefixes, and control chars."""
-    if not raw_name or any(ord(ch) < 32 for ch in raw_name):
+    """Validate a ZIP member path against zip-slip, absolute paths, control chars, and cross-platform hazards."""
+    if not raw_name or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name):
         raise AssetPackError(f"PACK_INVALID_PATH: unsafe control/empty member name {raw_name!r}")
     norm = raw_name.replace("\\", "/")
     if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
@@ -108,6 +117,13 @@ def _validate_zip_member_relpath(raw_name: str) -> Path:
     parts = [p for p in norm.split("/") if p]
     if not parts or any(p in (".", "..") for p in parts):
         raise AssetPackError(f"PACK_PATH_ESCAPE: path traversal segment not allowed: {raw_name!r}")
+    for seg in parts:
+        if seg.endswith(".") or seg.endswith(" "):
+            raise AssetPackError(f"PACK_INVALID_PATH: trailing dot/space not allowed in segment {seg!r}")
+        if _FORBIDDEN_SEGMENT_CHAR_RE.search(seg):
+            raise AssetPackError(f"PACK_INVALID_PATH: cross-platform forbidden character in segment {seg!r}")
+        if _WIN_RESERVED_NAME_RE.match(seg):
+            raise AssetPackError(f"PACK_INVALID_PATH: reserved device filename not allowed: {seg!r}")
     return Path(*parts)
 
 
@@ -166,22 +182,26 @@ def import_asset_pack_zip(
             raise AssetPackError(f"PACK_TOO_MANY_FILES: {len(file_infos)} exceeds limit {max_files}.")
 
         seen_paths: set[str] = set()
-        seen_paths_lower: set[str] = set()
+        seen_paths_norm: set[str] = set()
+        dir_prefixes_norm: set[str] = set()
         declared_total = 0
         for info in infos:
             if _is_zip_symlink(info):
                 raise AssetPackError(f"PACK_SYMLINK_FORBIDDEN: symlink entry not allowed: {info.filename!r}")
+            rel = _validate_zip_member_relpath(info.filename)
             if info.is_dir():
                 continue
-            rel = _validate_zip_member_relpath(info.filename)
             rel_posix = rel.as_posix()
-            rel_lower = rel_posix.lower()
-            if rel_lower in seen_paths_lower:
+            rel_norm_key = _normalize_relpath_key(rel_posix)
+            if rel_norm_key in seen_paths_norm:
                 raise AssetPackError(
-                    f"PACK_DUPLICATE_ENTRY: duplicate file path (case-insensitive) {rel_posix!r} in ZIP."
+                    f"PACK_DUPLICATE_ENTRY: duplicate file path (case/unicode-insensitive) {rel_posix!r} in ZIP."
                 )
             seen_paths.add(rel_posix)
-            seen_paths_lower.add(rel_lower)
+            seen_paths_norm.add(rel_norm_key)
+            parts = rel.parts
+            for depth in range(1, len(parts)):
+                dir_prefixes_norm.add(_normalize_relpath_key("/".join(parts[:depth])))
             if info.file_size < 0:
                 raise AssetPackError(f"PACK_INVALID_SIZE: negative size for {rel_posix!r}")
             declared_total += info.file_size
@@ -193,8 +213,14 @@ def import_asset_pack_zip(
                 raise AssetPackError(
                     f"PACK_ZIP_BOMB: suspicious compression ratio on {rel_posix!r}."
                 )
-            if rel_lower == ".install_receipt.json":
+            if rel_norm_key == ".install_receipt.json":
                 raise AssetPackError("PACK_RESERVED_FILE: '.install_receipt.json' is reserved.")
+
+        path_conflicts = seen_paths_norm & dir_prefixes_norm
+        if path_conflicts:
+            raise AssetPackError(
+                f"PACK_PATH_CONFLICT: file/directory name collision in ZIP: {sorted(path_conflicts)}"
+            )
 
         if declared_total >= 1024 * 1024 and (declared_total / max(1, archive_size)) > DEFAULT_MAX_COMPRESSION_RATIO:
             raise AssetPackError(
@@ -258,16 +284,16 @@ def import_asset_pack_zip(
                 raise AssetPackError("PACK_MANIFEST_INVALID: 'files' must be a non-empty {rel_path: sha256} map.")
 
             declared_paths: set[str] = set()
-            declared_paths_lower: set[str] = set()
+            declared_paths_norm: set[str] = set()
             for rel_key, expected_file_sha in files_spec.items():
                 rel_norm = _validate_zip_member_relpath(str(rel_key)).as_posix()
-                rel_norm_lower = rel_norm.lower()
-                if rel_norm_lower in declared_paths_lower:
+                rel_norm_key = _normalize_relpath_key(rel_norm)
+                if rel_norm_key in declared_paths_norm:
                     raise AssetPackError(
-                        f"PACK_DUPLICATE_ENTRY: duplicate manifest file entry (case-insensitive) {rel_norm!r}."
+                        f"PACK_DUPLICATE_ENTRY: duplicate manifest file entry (case/unicode-insensitive) {rel_norm!r}."
                     )
                 declared_paths.add(rel_norm)
-                declared_paths_lower.add(rel_norm_lower)
+                declared_paths_norm.add(rel_norm_key)
                 if rel_norm not in extracted_files:
                     raise AssetPackError(f"PACK_FILE_MISSING: manifest declares {rel_norm!r} not found in ZIP.")
                 if not isinstance(expected_file_sha, str) or not _SHA256_RE.match(expected_file_sha):
@@ -320,11 +346,14 @@ def import_asset_pack_zip(
             try:
                 shutil.move(str(stage_root), str(final_dir))
             except BaseException:
-                if backup_dir is not None and backup_dir.exists() and not final_dir.exists():
-                    try:
-                        backup_dir.rename(final_dir)
-                    except OSError:
-                        pass
+                if backup_dir is not None and backup_dir.exists():
+                    if final_dir.exists() and not final_dir.is_symlink():
+                        shutil.rmtree(final_dir, ignore_errors=True)
+                    if not final_dir.exists():
+                        try:
+                            backup_dir.rename(final_dir)
+                        except OSError:
+                            pass
                 raise
             if backup_dir is not None and backup_dir.exists():
                 shutil.rmtree(backup_dir, ignore_errors=True)

@@ -807,6 +807,17 @@ def synthesize_voice_stage(
 
     proj_dir.mkdir(parents=True, exist_ok=True)
     audio_dir = proj_dir / "audio"
+    if audio_dir.is_symlink():
+        raise VoiceStageError(
+            "AUDIO_DIR_SYMLINK_ESCAPE",
+            f"Refusing to write audio through symlink directory: {audio_dir}",
+        )
+    proj_resolved = proj_dir.resolve()
+    if audio_dir.exists() and proj_resolved not in audio_dir.resolve().parents:
+        raise VoiceStageError(
+            "AUDIO_DIR_SYMLINK_ESCAPE",
+            f"Audio directory escapes project_dir: {audio_dir}",
+        )
     audio_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_path = proj_dir / "04_voice_manifest.json"
@@ -900,6 +911,14 @@ def synthesize_voice_stage(
                 )
             continue
 
+        wav_rel = f"audio/{ch.chapter_id}.wav"
+        wav_abs = proj_dir / wav_rel
+        if wav_abs.is_symlink() or proj_dir.resolve() not in wav_abs.resolve().parents:
+            raise VoiceStageError(
+                "AUDIO_WAV_SYMLINK_ESCAPE",
+                f"Refusing to write chapter WAV through symlink or outside project_dir: {wav_rel}",
+            )
+
         tts_res = provider.synthesize_chapter(
             ch,
             voice_id=voice_id,
@@ -908,9 +927,6 @@ def synthesize_voice_stage(
             ref_audio_path=ref_audio_path,
             ref_text=ref_text,
         )
-
-        wav_rel = f"audio/{ch.chapter_id}.wav"
-        wav_abs = proj_dir / wav_rel
         eq_kwargs: Dict[str, Any] = {
             "input_format": tts_res.audio_format,
             "ffmpeg_bin": ffmpeg_bin,
