@@ -333,12 +333,27 @@ def verify_cache_integrity(cache_dir: Optional[Path | str] = None) -> CacheInteg
     )
 
 
-def _probe_asr_backend() -> Dict[str, Any]:
+def _probe_asr_backend(scrubber: Optional[Scrubber] = None) -> Dict[str, Any]:
+    import importlib.util
+
+    scrub = scrubber or build_default_scrubber()
+    selected = (os.environ.get("KNOWFLOW_ASR_BACKEND") or "openai_compat").strip().lower()
     has_openai_key = bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("KNOWFLOW_ASR_API_KEY"))
+    raw_base_url = (
+        os.environ.get("KNOWFLOW_ASR_BASE_URL")
+        or os.environ.get("OPENAI_BASE_URL")
+        or "https://api.openai.com/v1"
+    ).strip()
+    qwen3_installed = importlib.util.find_spec("qwen_asr") is not None
     aligner_url = os.environ.get("KNOWFLOW_ALIGNER_URL")
+    ready = (selected == "openai_compat" and has_openai_key) or (selected == "qwen3_asr" and qwen3_installed)
     return {
         "default_backend": "openai_compat",
+        "selected_backend": selected,
         "openai_compat_configured": has_openai_key,
+        "openai_compat_base_url": scrub.scrub_text(raw_base_url),
+        "qwen3_asr_installed": qwen3_installed,
+        "ready": ready,
         "remote_aligner_url_configured": bool(aligner_url),
         "optional_local_qwen_asr_extra": "install via `pip install -e '.[asr]'` on GPU/Apple Silicon node",
     }
@@ -355,7 +370,7 @@ def run_hardware_probe(
     vram_mb, vram_note = _probe_vram_free_mb()
     ff = probe_ffmpeg(run_smoke_encode=run_smoke_encode)
     cache = verify_cache_integrity(cache_dir=cache_dir)
-    asr = _probe_asr_backend()
+    asr = _probe_asr_backend(scrubber=scrub)
 
     issues: List[str] = []
     if not ff.available:
@@ -406,7 +421,7 @@ def format_doctor_report(report: HardwareProbeReport) -> str:
         f"VRAM Free : {report.vram_free_mb} MB ({report.vram_note})" if report.vram_free_mb is not None else f"VRAM Free : N/A ({report.vram_note})",
         f"FFmpeg    : {'OK' if ff.available else 'MISSING'} | libass={'OK' if ff.has_libass else 'MISSING'} | loudnorm={'OK' if ff.has_loudnorm else 'MISSING'} | 1s-smoke={'PASS' if ff.smoke_encode_passed else 'FAIL'}",
         f"Cache     : {c.cache_dir} | manifest={'OK' if c.manifest_present else 'MISSING'} | fonts={'OK' if c.fonts_ok else 'MISSING'} | cc0_audio={'OK' if c.audio_ok else 'MISSING'}",
-        f"ASR       : default={report.asr_backend['default_backend']} | api_key={'SET' if report.asr_backend['openai_compat_configured'] else 'UNSET'}",
+        f"ASR       : selected={report.asr_backend.get('selected_backend', report.asr_backend['default_backend'])} | openai_key={'SET' if report.asr_backend['openai_compat_configured'] else 'UNSET'} | qwen3_asr={'INSTALLED' if report.asr_backend.get('qwen3_asr_installed') else 'NOT_INSTALLED'}",
         f"TTS Note  : {report.tts_notice}",
     ]
     if report.issues:

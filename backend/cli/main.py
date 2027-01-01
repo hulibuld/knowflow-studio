@@ -11,6 +11,7 @@ from backend import __version__
 from backend.cli.setup import add_setup_subparser
 from backend.core.asset_pack import add_assets_subparser
 from backend.core.hardware import format_doctor_report, report_to_dict, run_hardware_probe
+from backend.ref.cli import add_ref_subparser
 from backend.stages.orchestrator import add_retake_subparser, add_run_subparser
 from backend.stages.s2_script_compiler import add_compile_script_subparser
 from backend.stages.s3_storyboard_compiler import add_compile_storyboard_subparser
@@ -44,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_assets_subparser(subparsers)
     add_run_subparser(subparsers)
     add_retake_subparser(subparsers)
+    add_ref_subparser(subparsers)
     add_compile_script_subparser(subparsers)
     add_compile_storyboard_subparser(subparsers)
     add_voice_subparser(subparsers)

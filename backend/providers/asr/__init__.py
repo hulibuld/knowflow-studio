@@ -11,6 +11,18 @@ from .base import (
 from .qwen3_aligner import DEFAULT_QWEN_ALIGNER_API_URL, DEFAULT_QWEN_ALIGNER_MODEL, Qwen3ForcedAlignerAdapter
 from .synthetic_aligner import SyntheticDevAlignerAdapter
 
+
+from backend.providers.asr.transcribe import (
+    AsrTranscriptionProvider,
+    DevStubAsrProvider,
+    OpenAICompatAsrProvider,
+    Qwen3AsrLocalProvider,
+    TranscriptResult,
+    TranscriptSegment,
+    create_asr_transcriber,
+    is_qwen3_asr_installed,
+)
+
 __all__ = [
     "AlignerToken",
     "AsrAlignerProvider",
@@ -22,4 +34,12 @@ __all__ = [
     "SyntheticDevAlignerAdapter",
     "scrub_asr_secret",
     "validate_asr_endpoint_url",
+    "AsrTranscriptionProvider",
+    "DevStubAsrProvider",
+    "OpenAICompatAsrProvider",
+    "Qwen3AsrLocalProvider",
+    "TranscriptResult",
+    "TranscriptSegment",
+    "create_asr_transcriber",
+    "is_qwen3_asr_installed",
 ]

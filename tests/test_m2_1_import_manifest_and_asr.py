@@ -1,0 +1,438 @@
+"""M2-1 unit & contract tests: Local Import Manifest + explicit asr_backend + doctor + CLI."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import struct
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from unittest import mock
+
+from backend.cli.main import main as cli_main
+from backend.core.hardware import format_doctor_report, run_hardware_probe
+from backend.core.telemetry import CostBudgetExceededError, CostGuard, TelemetryRecorder
+from backend.providers.asr.base import AsrError
+from backend.providers.asr.transcribe import (
+    DevStubAsrProvider,
+    OpenAICompatAsrProvider,
+    Qwen3AsrLocalProvider,
+    create_asr_transcriber,
+)
+from backend.ref.manifest import (
+    DEFAULT_USER_RIGHTS_NOTICE,
+    LocalImportManifest,
+    RefManifestError,
+    load_import_manifest,
+    mark_item_status,
+    scan_and_update_manifest,
+)
+
+
+def _write_test_wav(path: Path, duration_s: float = 2.0, sr: int = 16000) -> None:
+    n = int(sr * duration_s)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack("<h", 0) * n)
+
+
+class TestM21ImportManifestAndAsr(unittest.TestCase):
+    def test_01_incremental_scan_and_checkpoint_preservation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "refs"
+            (root / "talks").mkdir(parents=True)
+            (root / "talks" / "ep01.md").write_text("# 第一期\n这是科普文案。", encoding="utf-8")
+            _write_test_wav(root / "audio_01.wav", duration_s=3.0)
+            (root / "notes.tmp").write_text("ignored extension", encoding="utf-8")
+            (root / ".hidden.md").write_text("ignored dotfile", encoding="utf-8")
+
+            r1 = scan_and_update_manifest(root)
+            self.assertEqual(len(r1.manifest.items), 2)
+            self.assertEqual(len(r1.added_ids), 2)
+            self.assertEqual(r1.manifest.user_rights_notice, DEFAULT_USER_RIGHTS_NOTICE)
+            kinds = {it.rel_path: it.kind for it in r1.manifest.items}
+            self.assertEqual(kinds, {"audio_01.wav": "audio", "talks/ep01.md": "transcript"})
+
+            # Mark ep01 as analyzed and audio_01 as transcribed
+            by_rel = {it.rel_path: it for it in r1.manifest.items}
+            mark_item_status(
+                r1.manifest_path,
+                by_rel["talks/ep01.md"].item_id,
+                status="analyzed",
+                analysis_path="out/ep01_analysis.json",
+            )
+            mark_item_status(
+                r1.manifest_path,
+                by_rel["audio_01.wav"].item_id,
+                status="transcribed",
+                transcript_path="out/audio_01.json",
+                duration_ms=3000,
+            )
+
+            # Re-scan unchanged -> checkpoints preserved
+            r2 = scan_and_update_manifest(root)
+            self.assertEqual(len(r2.unchanged_ids), 2)
+            self.assertEqual(len(r2.added_ids), 0)
+            self.assertEqual(len(r2.updated_ids), 0)
+            by_rel2 = {it.rel_path: it for it in r2.manifest.items}
+            self.assertEqual(by_rel2["talks/ep01.md"].status, "analyzed")
+            self.assertEqual(by_rel2["talks/ep01.md"].analysis_path, "out/ep01_analysis.json")
+            self.assertEqual(by_rel2["audio_01.wav"].status, "transcribed")
+
+            # Modify ep01.md -> SHA-256 changed -> checkpoint invalidated to pending
+            (root / "talks" / "ep01.md").write_text("# 第一期\n更新后的科普文案。", encoding="utf-8")
+            r3 = scan_and_update_manifest(root)
+            self.assertEqual(r3.updated_ids, [by_rel["talks/ep01.md"].item_id])
+            by_rel3 = {it.rel_path: it for it in r3.manifest.items}
+            self.assertEqual(by_rel3["talks/ep01.md"].status, "pending")
+            self.assertIsNone(by_rel3["talks/ep01.md"].analysis_path)
+            self.assertEqual(by_rel3["audio_01.wav"].status, "transcribed")
+
+            # Delete audio_01.wav -> kept with warning by default, removed with prune_missing=True
+            (root / "audio_01.wav").unlink()
+            r4 = scan_and_update_manifest(root, prune_missing=False)
+            self.assertEqual(r4.missing_rel_paths, ["audio_01.wav"])
+            self.assertEqual(len(r4.manifest.items), 2)
+            self.assertTrue(any("REF_ITEM_MISSING_ON_DISK" in w for w in r4.warnings))
+
+            r5 = scan_and_update_manifest(root, prune_missing=True)
+            self.assertEqual(len(r5.pruned_ids), 1)
+            self.assertEqual(len(r5.manifest.items), 1)
+
+    def test_02_manifest_security_symlinks_and_path_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "refs"
+            root.mkdir()
+            ext = Path(td) / "secret.md"
+            ext.write_text("secret", encoding="utf-8")
+            (root / "escape.md").symlink_to(ext)
+
+            with self.assertRaises(RefManifestError) as ctx:
+                scan_and_update_manifest(root)
+            self.assertEqual(ctx.exception.code, "REF_SYMLINK_FORBIDDEN")
+
+            (root / "escape.md").unlink()
+            (root / "ok.md").write_text("ok", encoding="utf-8")
+            res = scan_and_update_manifest(root)
+            item_id = res.manifest.items[0].item_id
+
+            # Path traversal in mark_item_status MUST be rejected
+            with self.assertRaises(RefManifestError) as ctx2:
+                mark_item_status(res.manifest_path, item_id, status="analyzed", analysis_path="../escape.json")
+            self.assertEqual(ctx2.exception.code, "REF_ITEM_UPDATE_INVALID")
+
+            # Corrupt manifest JSON MUST raise REF_MANIFEST_INVALID
+            res.manifest_path.write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(RefManifestError) as ctx3:
+                load_import_manifest(res.manifest_path)
+            self.assertEqual(ctx3.exception.code, "REF_MANIFEST_INVALID")
+
+    def test_03_openai_compat_asr_multipart_costguard_retry_and_scrub(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            wav_p = Path(td) / "sample.wav"
+            _write_test_wav(wav_p, duration_s=60.0)
+
+            captured_urls = []
+            captured_auth = []
+            calls = {"n": 0}
+
+            def _transport(req, timeout_s):
+                calls["n"] += 1
+                captured_urls.append(req.full_url)
+                captured_auth.append(req.get_header("Authorization"))
+                if calls["n"] == 1:
+                    return 429, {"Retry-After": "0"}, b'{"error":"rate_limited"}'
+                payload = {
+                    "text": "天空为什么是蓝色的？",
+                    "language": "zh",
+                    "duration": 60.0,
+                    "segments": [
+                        {"start": 0.0, "end": 30.0, "text": "天空为什么"},
+                        {"start": 30.0, "end": 60.0, "text": "是蓝色的？"},
+                    ],
+                }
+                return 200, {}, json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+            guard = CostGuard(max_cost_usd=0.05)
+            tel = TelemetryRecorder(job_id="m2_1_test", cost_guard=guard)
+            provider = OpenAICompatAsrProvider(
+                api_key="sk-test-secret-99999",
+                base_url="https://api.example.com/v1",
+                model="whisper-1",
+                usd_per_min=0.006,
+                transport=_transport,
+                sleep_fn=lambda _: None,
+            )
+            res = provider.transcribe(wav_p, language="zh", cost_guard=guard, telemetry=tel)
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual(captured_urls[0], "https://api.example.com/v1/audio/transcriptions")
+            self.assertEqual(captured_auth[0], "Bearer sk-test-secret-99999")
+            self.assertEqual(len(res.segments), 2)
+            self.assertEqual(res.duration_ms, 60000)
+            self.assertAlmostEqual(res.cost_usd, 0.006, places=6)
+            self.assertAlmostEqual(guard.spent_usd, 0.006, places=6)
+
+            # Budget circuit breaker MUST trip before call
+            tight_guard = CostGuard(max_cost_usd=0.001)
+            with self.assertRaises(CostBudgetExceededError):
+                provider.transcribe(wav_p, language="zh", cost_guard=tight_guard)
+
+            # Secret scrubbing on HTTP 500
+            def _err_transport(req, timeout_s):
+                return 500, {}, b"Upstream error for sk-test-secret-99999"
+
+            err_provider = OpenAICompatAsrProvider(
+                api_key="sk-test-secret-99999",
+                base_url="https://api.example.com/v1",
+                max_retries=0,
+                transport=_err_transport,
+            )
+            with self.assertRaises(AsrError) as err_ctx:
+                err_provider.transcribe(wav_p)
+            self.assertNotIn("sk-test-secret-99999", str(err_ctx.exception))
+            self.assertIn("[REDACTED]", str(err_ctx.exception))
+
+    def test_04_asr_ssrf_and_qwen3_and_dev_stub_guards(self) -> None:
+        # SSRF blocked
+        with self.assertRaises(AsrError) as ctx:
+            OpenAICompatAsrProvider(api_key="sk-abc", base_url="http://169.254.169.254/v1")
+        self.assertIn(ctx.exception.code, ("ASR_INSECURE_HTTP", "ASR_SSRF_BLOCKED"))
+
+        with tempfile.TemporaryDirectory() as td:
+            wav_p = Path(td) / "clip.wav"
+            _write_test_wav(wav_p, duration_s=2.0)
+
+            # Qwen3AsrLocalProvider with injectable runner works cleanly with $0.00 cost
+            qwen = Qwen3AsrLocalProvider(
+                runner=lambda p, m, l: {"text": "本地转写测试", "duration": 2.0, "segments": [{"start": 0.0, "end": 2.0, "text": "本地转写测试"}]}
+            )
+            res = qwen.transcribe(wav_p)
+            self.assertEqual(res.provider, "qwen3_asr")
+            self.assertEqual(res.cost_usd, 0.0)
+            self.assertEqual(res.text, "本地转写测试")
+
+            # Without qwen_asr installed -> clear error
+            with mock.patch("backend.providers.asr.transcribe.is_qwen3_asr_installed", return_value=False):
+                qwen_real = Qwen3AsrLocalProvider()
+                with self.assertRaises(AsrError) as q_err:
+                    qwen_real.transcribe(wav_p)
+                self.assertEqual(q_err.exception.code, "ASR_QWEN3_NOT_INSTALLED")
+
+            # DevStubAsrProvider forbidden in --prod
+            stub = create_asr_transcriber("dev_stub")
+            self.assertIsInstance(stub, DevStubAsrProvider)
+            with self.assertRaises(AsrError) as p_err:
+                stub.transcribe(wav_p, prod=True)
+            self.assertEqual(p_err.exception.code, "DEV_ASR_FORBIDDEN_IN_PROD")
+
+    def test_05_doctor_probe_and_cli_ref_subcommands(self) -> None:
+        with mock.patch.dict(os.environ, {"KNOWFLOW_ASR_API_KEY": "sk-dummy", "KNOWFLOW_ASR_BACKEND": "openai_compat"}):
+            rep = run_hardware_probe(run_smoke_encode=False)
+            self.assertEqual(rep.asr_backend["selected_backend"], "openai_compat")
+            self.assertTrue(rep.asr_backend["openai_compat_configured"])
+            self.assertTrue(rep.asr_backend["ready"])
+            txt = format_doctor_report(rep)
+            self.assertIn("qwen3_asr=", txt)
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "local_refs"
+            src.mkdir()
+            (src / "script_01.md").write_text("# 标题\n正文内容", encoding="utf-8")
+
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = cli_main(["ref", "import-manifest", str(src), "--json"])
+            self.assertEqual(rc, 0)
+            out = json.loads(buf.getvalue())
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["total_items"], 1)
+            self.assertEqual(out["added_count"], 1)
+
+            buf2 = io.StringIO()
+            with mock.patch("sys.stdout", buf2):
+                rc2 = cli_main(["ref", "status", out["manifest_path"], "--json"])
+            self.assertEqual(rc2, 0)
+            st = json.loads(buf2.getvalue())
+            self.assertTrue(st["ok"])
+            self.assertEqual(st["status_counts"]["pending"], 1)
+
+            # Missing dir -> structured JSON error
+            buf3 = io.StringIO()
+            with mock.patch("sys.stdout", buf3):
+                rc3 = cli_main(["ref", "import-manifest", str(Path(td) / "nonexistent"), "--json"])
+            self.assertEqual(rc3, 1)
+            err = json.loads(buf3.getvalue())
+            self.assertFalse(err["ok"])
+            self.assertEqual(err["error_code"], "REF_SOURCE_DIR_MISSING")
+
+
+
+    def test_06_adversarial_hardening_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "refs"
+            src.mkdir()
+            (src / "ep.md").write_text("测试文案", encoding="utf-8")
+            wav_p = Path(td) / "clip.wav"
+            _write_test_wav(wav_p, duration_s=1.0)
+
+            # 1. CLI --json invalid --language / --manifest-id emit structured JSON (never uncaught ValidationError)
+            for extra in (["--language", ""], ["--manifest-id", ""], ["--manifest-id", "x" * 129]):
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc = cli_main(["ref", "import-manifest", str(src), *extra, "--json"])
+                self.assertEqual(rc, 1)
+                err = json.loads(buf.getvalue())
+                self.assertFalse(err["ok"])
+                self.assertEqual(err["error_code"], "REF_INVALID_ARGUMENT")
+
+            # 2. base_url with query string or fragment MUST be rejected
+            for bad_url in ("https://api.openai.com/v1?token=secret", "https://api.openai.com/v1#frag"):
+                with self.assertRaises(AsrError) as ctx:
+                    OpenAICompatAsrProvider(api_key="sk-test", base_url=bad_url)
+                self.assertEqual(ctx.exception.code, "ASR_INVALID_ENDPOINT")
+
+            # 3. Qwen3AsrLocalProvider validates max_upload_mb & catches runner serialization errors
+            for bad_mb in (float("nan"), float("inf"), -1.0, 0.0, True):
+                with self.assertRaises(ValueError):
+                    Qwen3AsrLocalProvider(max_upload_mb=bad_mb)  # type: ignore[arg-type]
+
+            bad_runner = Qwen3AsrLocalProvider(runner=lambda p, m, l: {"bad": object()})
+            with self.assertRaises(AsrError) as r_err:
+                bad_runner.transcribe(wav_p)
+            self.assertEqual(r_err.exception.code, "ASR_QWEN3_RUNTIME_ERROR")
+
+            # 4. Boolean segment timestamps skipped; out-of-order segments compute max end_ms
+            def _out_of_order_transport(req, timeout_s):
+                payload = {
+                    "text": "a b",
+                    "duration": 1.0,
+                    "segments": [
+                        {"start": True, "end": 2.0, "text": "bool_skip"},
+                        {"start": 5.0, "end": 10.0, "text": "late"},
+                        {"start": 0.0, "end": 2.0, "text": "early"},
+                    ],
+                }
+                return 200, {}, json.dumps(payload).encode("utf-8")
+
+            prov = OpenAICompatAsrProvider(api_key="sk-test", base_url="https://api.example.com/v1", transport=_out_of_order_transport)
+            res = prov.transcribe(wav_p)
+            self.assertEqual(len(res.segments), 2)
+            self.assertEqual(res.duration_ms, 10000)
+
+
+    def test_07_round2_strict_validation_regression(self) -> None:
+        from backend.providers.asr.transcribe import TranscriptSegment
+
+        # 1. OpenAICompatAsrProvider rejects invalid timeout_s & max_retries
+        for bad_t in (0, -1, float("nan"), float("inf"), float("-inf"), True, False):
+            with self.assertRaises(ValueError):
+                OpenAICompatAsrProvider(api_key="sk-test", timeout_s=bad_t)  # type: ignore[arg-type]
+        for bad_r in (-1, True, False):
+            with self.assertRaises(ValueError):
+                OpenAICompatAsrProvider(api_key="sk-test", max_retries=bad_r)  # type: ignore[arg-type]
+
+        # 2. TranscriptSegment rejects bool timestamps
+        with self.assertRaises(ValueError):
+            TranscriptSegment(start_ms=False, end_ms=True, text="hi")  # type: ignore[arg-type]
+
+        # 3. create_asr_transcriber('   ') falls back to default openai_compat
+        prov_ws = create_asr_transcriber("   ", api_key="sk-test")
+        self.assertIsInstance(prov_ws, OpenAICompatAsrProvider)
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "refs"
+            src.mkdir()
+            (src / "ep.md").write_text("内容", encoding="utf-8")
+
+            # 4. manifest_id and language reject control chars / traversal / spaces
+            for bad_mid in ("my\nid", "my\x00id", "my id", "../escape", "bad/slash"):
+                with self.assertRaises(RefManifestError) as m_err:
+                    scan_and_update_manifest(src, manifest_id=bad_mid)
+                self.assertEqual(m_err.exception.code, "REF_INVALID_ARGUMENT")
+
+            for bad_lang in ("zh\nen", "zh\x00", "zh en", "123"):
+                with self.assertRaises(RefManifestError) as l_err:
+                    scan_and_update_manifest(src, language=bad_lang)
+                self.assertEqual(l_err.exception.code, "REF_INVALID_ARGUMENT")
+
+            # 5. Non-string text fields in ASR payload are ignored (not str()-coerced)
+            wav_p = Path(td) / "clip.wav"
+            _write_test_wav(wav_p, duration_s=1.0)
+            prov = OpenAICompatAsrProvider(
+                api_key="sk-test",
+                base_url="https://api.example.com/v1",
+                transport=lambda req, t: (
+                    200,
+                    {},
+                    json.dumps(
+                        {
+                            "text": 123,
+                            "duration": 1.0,
+                            "segments": [{"start": 0.0, "end": 1.0, "text": ["bad"]}],
+                        }
+                    ).encode("utf-8"),
+                ),
+            )
+            res = prov.transcribe(wav_p)
+            self.assertEqual(res.text, "")
+            self.assertEqual(res.segments, [])
+
+
+    def test_08_round3_fuzz_hardening_regression(self) -> None:
+        from backend.providers.asr.transcribe import _parse_openai_transcription_payload
+
+        # 1. Huge float / int timestamps never raise OverflowError
+        for raw_bytes in (
+            b'{"duration": 1e308, "text": "hi"}',
+            b'{"duration": ' + b"9" * 400 + b', "text": "hi"}',
+            b'{"segments": [{"start": 1e308, "end": 1e308, "text": "hi"}]}',
+            b'{"segments": [{"start": ' + b"9" * 400 + b', "end": 1, "text": "hi"}]}',
+            b'{"segments": [{"start": -1e308, "end": -1e307, "text": "hi"}]}',
+        ):
+            res = _parse_openai_transcription_payload(
+                raw_bytes,
+                fallback_dur_ms=2000,
+                fallback_lang="zh",
+                provider="openai_compat",
+                model="whisper-1",
+                cost_usd=0.0,
+            )
+            self.assertEqual(res.duration_ms, 2000)
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "refs"
+            src.mkdir()
+            (src / "ep.md").write_text("测试", encoding="utf-8")
+
+            # 2. Trailing newline bypass blocked by \Z
+            with self.assertRaises(RefManifestError) as nl_err:
+                scan_and_update_manifest(src, manifest_id="abc\n")
+            self.assertEqual(nl_err.exception.code, "REF_INVALID_ARGUMENT")
+
+            # 3. manifest_path parent is regular file -> structured CLI JSON error (not uncaught FileExistsError)
+            blocker = Path(td) / "blocker_file"
+            blocker.write_text("not a dir", encoding="utf-8")
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc = cli_main(["ref", "import-manifest", str(src), "--manifest", str(blocker / "m.json"), "--json"])
+            self.assertEqual(rc, 1)
+            err = json.loads(buf.getvalue())
+            self.assertFalse(err["ok"])
+            self.assertEqual(err["error_code"], "REF_MANIFEST_IO_ERROR")
+
+            # 4. mark_item_status rejects bool / str duration_ms
+            scan_res = scan_and_update_manifest(src)
+            item_id = scan_res.manifest.items[0].item_id
+            for bad_dur in (True, False, "100"):
+                with self.assertRaises(RefManifestError) as d_err:
+                    mark_item_status(scan_res.manifest_path, item_id, status="transcribed", duration_ms=bad_dur)  # type: ignore[arg-type]
+                self.assertEqual(d_err.exception.code, "REF_ITEM_UPDATE_INVALID")
+
+if __name__ == "__main__":
+    unittest.main()
