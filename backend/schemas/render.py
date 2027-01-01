@@ -53,6 +53,7 @@ class BeatRenderRecordSchema(BaseModel):
     start_frame: int = Field(..., ge=0)
     end_frame: int = Field(..., ge=0)
     frame_count: int = Field(..., ge=0)
+    breathing_tail_frames: int = Field(default=0, ge=0)
     max_subtitle_lines: Literal[1, 2] = 1
     safe_zone_bottom_px: int = Field(..., ge=0)
     check_frames: List[int] = Field(default_factory=list)
@@ -67,6 +68,8 @@ class BeatRenderRecordSchema(BaseModel):
             raise ValueError(f"Beat {self.beat_id}: end_frame < start_frame")
         if self.frame_count != self.end_frame - self.start_frame:
             raise ValueError(f"Beat {self.beat_id}: frame_count != end_frame - start_frame")
+        if self.breathing_tail_frames > self.frame_count:
+            raise ValueError(f"Beat {self.beat_id}: breathing_tail_frames > frame_count")
         return self
 
 

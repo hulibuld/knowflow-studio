@@ -63,6 +63,7 @@ class BeatRenderPlan:
     scene_html: str
     scene_html_rel: Optional[str] = None
     illustrative_badge_rendered: bool = False
+    breathing_tail_frames: int = 0
 
 
 @dataclass

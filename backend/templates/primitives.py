@@ -396,6 +396,7 @@ def render_beat_scene_html(
     ai_badge_box_px: Optional[Dict[str, int]] = None,
     frame_count: int = 90,
     fps: int = 30,
+    breathing_tail_frames: int = 0,
     asset_data_uri: Optional[str] = None,
 ) -> str:
     """Render a self-contained deterministic HTML5/SVG scene for a single Beat.
@@ -403,6 +404,9 @@ def render_beat_scene_html(
     Pure frame-driven animation: `window.__knowflowSetFrame(frameIdx, totalFrames, fps)`
     deterministically sets every animated element state with zero wall-clock timers.
     """
+    if isinstance(breathing_tail_frames, bool) or int(breathing_tail_frames) < 0:
+        raise ValueError(f"breathing_tail_frames must be a non-negative int, got {breathing_tail_frames!r}")
+    tail_frames = int(breathing_tail_frames)
     theme = resolve_theme(theme_id)
     scale = canvas_width / 1920.0
     pad_top = max(24, int(round(92 * scale)))
@@ -615,7 +619,7 @@ def render_beat_scene_html(
   }}
 </style>
 </head>
-<body data-total-frames="{int(frame_count)}" data-fps="{int(fps)}">
+<body data-total-frames="{int(frame_count)}" data-fps="{int(fps)}" data-breathing-tail-frames="{tail_frames}">
   <main class="kf-stage" id="kf-stage">
     {body_html}
     {badge_html}
@@ -623,8 +627,10 @@ def render_beat_scene_html(
   <script>
     window.__knowflowSetFrame = function(frameIdx, totalFrames, fps) {{
       var total = Math.max(1, Number(totalFrames) || 1);
+      var tail = Math.max(0, Math.min(total - 1, {tail_frames}));
+      var activeFrames = Math.max(1, total - tail);
       var f = Math.max(0, Math.min(total - 1, Number(frameIdx) || 0));
-      var progress = total > 1 ? (f / (total - 1)) : 1.0;
+      var progress = activeFrames > 1 ? Math.min(1.0, f / (activeFrames - 1)) : 1.0;
       var reveal = Math.min(1.0, progress / 0.45);
       var items = document.querySelectorAll(".kf-anim-item");
       for (var i = 0; i < items.length; i++) {{

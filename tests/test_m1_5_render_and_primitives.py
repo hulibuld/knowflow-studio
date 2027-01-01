@@ -684,5 +684,181 @@ class TestM15RenderAndPrimitives(unittest.TestCase):
         with self.assertRaises(ValueError):
             render_beat_scene_html(bad_chart)
 
+
+    def test_10_breathing_tail_transactional_repair_sha256_and_synthetic_prod_gate(self) -> None:
+        from backend.core.storage import sha256_file
+        from backend.stages.s6_render import _resolve_media_asset
+
+        # 1) breathing_tail_frames propagated to BeatRenderPlan, BeatRenderRecordSchema & HTML freeze logic
+        html_tail = render_beat_scene_html(
+            EditorialCardPayload(title="呼吸尾", bullets=["静态定格"]),
+            frame_count=90,
+            fps=30,
+            breathing_tail_frames=15,
+        )
+        self.assertIn('data-breathing-tail-frames="15"', html_tail)
+        self.assertIn("var tail = Math.max(0, Math.min(total - 1, 15));", html_tail)
+        self.assertIn("var activeFrames = Math.max(1, total - tail);", html_tail)
+        with self.assertRaises(ValueError):
+            render_beat_scene_html(
+                EditorialCardPayload(title="呼吸尾", bullets=["静态定格"]),
+                breathing_tail_frames=-1,
+            )
+        with self.assertRaises(ValueError):
+            render_beat_scene_html(
+                EditorialCardPayload(title="呼吸尾", bullets=["静态定格"]),
+                breathing_tail_frames=True,  # type: ignore[arg-type]
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            sb_path, tl_path = _make_six_primitive_project(proj)
+            tl_raw = json.loads(tl_path.read_text(encoding="utf-8"))
+            ch0 = tl_raw["chapters"][0]
+            ch0["chapter_slot_dur_ms"] += 500
+            ch0["breathing_tail_ms"] = 500
+            ch0["breathing_tail_frames"] = 15
+            ch0["beats"][-1]["slot_end_ms"] += 500
+            ch0["beats"][-1]["slot_dur_ms"] += 500
+            ch0["beats"][-1]["end_frame"] += 15
+            ch0["beats"][-1]["frame_count"] += 15
+            ch0["beats"][-1]["breathing_tail_ms"] = 500
+            ch0["beats"][-1]["breathing_tail_frames"] = 15
+            tl_path.write_text(json.dumps(tl_raw, ensure_ascii=False), encoding="utf-8")
+            manifest = compile_render_file(
+                sb_path,
+                timeline_compiled_path=tl_path,
+                backend_override=StubDevRenderBackend(encode_mp4=False),
+            )
+            # ch01 last beat b03 has breathing_tail_frames=15 in fixture
+            ch01_b03 = manifest.chapters[0].beats[-1]
+            self.assertEqual(ch01_b03.breathing_tail_frames, 15)
+            scene_html = (proj / ch01_b03.scene_html_path).read_text(encoding="utf-8")
+            self.assertIn('data-breathing-tail-frames="15"', scene_html)
+
+        # 2) Transactional Auto-Repair: failed Stage 3 recompile leaves 03_storyboard.yaml untouched;
+        #    successful repair writes .bak with original bytes and leaves no .tmp.yaml
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            sb_path, tl_path = _make_six_primitive_project(proj)
+            sb_yaml = proj / "03_storyboard.yaml"
+            orig_yaml_text = (
+                "schema_version: '1.0'\n"
+                "chapters:\n"
+                "  - chapter_id: ch01\n"
+                "    theme_id: editorial_light\n"
+                "    beats:\n"
+                "      - beat_id: b01\n"
+                "        payload:\n"
+                "          primitive: editorial_card\n"
+                "          # KEEP_THIS_COMMENT\n"
+                "          title: 原始标题\n"
+                "          bullets: [原始要点]\n"
+            )
+            sb_yaml.write_text(orig_yaml_text, encoding="utf-8")
+            sb_art = StoryboardCompiledArtifact.model_validate_json(sb_path.read_text(encoding="utf-8"))
+            tl_art = TimelineCompiledArtifact.model_validate_json(tl_path.read_text(encoding="utf-8"))
+
+            class _AlwaysOverflowBackend(StubDevRenderBackend):
+                name = "always_ov"
+                def render_chapter(self, **kwargs):
+                    raise RenderLayoutError(
+                        "RENDER_LAYOUT_OVERFLOW",
+                        "overflow",
+                        chapter_id="ch01",
+                        beat_id="b01",
+                        failed_checks=[],
+                    )
+
+            def _bad_recompile(_p: Path) -> StoryboardCompiledArtifact:
+                raise RuntimeError("STAGE3_SCHEMA_REJECTED")
+
+            with self.assertRaises(RuntimeError):
+                compile_render_stage(
+                    sb_art,
+                    tl_art,
+                    project_dir=proj,
+                    backend=_AlwaysOverflowBackend(encode_mp4=False),
+                    storyboard_yaml_path=sb_yaml,
+                    layout_repair_fn=lambda ch, b, chk, att: {"payload": {"primitive": "editorial_card", "title": "坏补丁", "bullets": ["x"]}},
+                    stage3_recompile_fn=_bad_recompile,
+                )
+            # Original YAML untouched, no .bak, no leftover .tmp.yaml
+            self.assertEqual(sb_yaml.read_text(encoding="utf-8"), orig_yaml_text)
+            self.assertFalse((proj / "03_storyboard.yaml.bak").exists())
+            self.assertEqual(list(proj.glob("*.tmp.yaml")), [])
+
+            # Now succeed on attempt 1 -> .bak created with original bytes, YAML updated, no .tmp.yaml
+            class _FailOnceBackend(StubDevRenderBackend):
+                name = "fail_once_tx"
+                calls = 0
+                def render_chapter(self, **kwargs):
+                    self.calls += 1
+                    if self.calls == 1 and kwargs["chapter_id"] == "ch01":
+                        raise RenderLayoutError(
+                            "RENDER_LAYOUT_OVERFLOW",
+                            "overflow",
+                            chapter_id="ch01",
+                            beat_id="b01",
+                            failed_checks=[],
+                        )
+                    return super().render_chapter(**kwargs)
+
+            compile_render_stage(
+                sb_art,
+                tl_art,
+                project_dir=proj,
+                backend=_FailOnceBackend(encode_mp4=False),
+                storyboard_yaml_path=sb_yaml,
+                layout_repair_fn=lambda ch, b, chk, att: {"payload": {"primitive": "editorial_card", "title": "精简标题", "bullets": ["短"]}},
+                stage3_recompile_fn=lambda _p: sb_art,
+            )
+            self.assertTrue((proj / "03_storyboard.yaml.bak").is_file())
+            self.assertEqual((proj / "03_storyboard.yaml.bak").read_text(encoding="utf-8"), orig_yaml_text)
+            self.assertIn("精简标题", sb_yaml.read_text(encoding="utf-8"))
+            self.assertEqual(list(proj.glob("*.tmp.yaml")), [])
+
+        # 3) _resolve_media_asset verifies sha256 against asset_manifest.json
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            assets = proj / "assets"
+            assets.mkdir()
+            png_p = assets / "hero.png"
+            png_p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 32)
+            bad_manifest = {"hero.png": {"asset_id": "hero.png", "license": "cc0", "sha256": "0" * 64}}
+            with self.assertRaises(RenderStageError) as ctx_sha:
+                _resolve_media_asset("hero.png", project_dir=proj, asset_manifest=bad_manifest, prod=True)
+            self.assertEqual(ctx_sha.exception.code, "RENDER_MEDIA_SHA256_MISMATCH")
+
+            good_sha = sha256_file(png_p)
+            good_manifest = {"hero.png": {"asset_id": "hero.png", "license": "cc0", "sha256": good_sha}}
+            _, actual_sha, uri = _resolve_media_asset("hero.png", project_dir=proj, asset_manifest=good_manifest, prod=True)
+            self.assertEqual(actual_sha, good_sha)
+            self.assertTrue(uri.startswith("data:image/png;base64,"))
+
+        # 4) --prod blocks upstream DEV_SYNTHETIC_ALIGNER_USED / dev_only synthetic timeline with zero side effects
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            sb_path, tl_path = _make_six_primitive_project(proj)
+            sb_art = StoryboardCompiledArtifact.model_validate_json(sb_path.read_text(encoding="utf-8"))
+            tl_raw = json.loads(tl_path.read_text(encoding="utf-8"))
+            tl_raw["chapters"][0]["warnings"] = ["DEV_SYNTHETIC_ALIGNER_USED: proportional synthetic alignment (dev-only)."]
+            tl_synth = TimelineCompiledArtifact.model_validate(tl_raw)
+
+            class _ProdLikeBackend(StubDevRenderBackend):
+                name = "playwright_cdp"
+
+            with self.assertRaises(RenderStageError) as ctx_syn:
+                compile_render_stage(
+                    sb_art,
+                    tl_synth,
+                    project_dir=proj,
+                    backend=_ProdLikeBackend(encode_mp4=False),
+                    prod=True,
+                )
+            self.assertEqual(ctx_syn.exception.code, "SYNTHETIC_TIMELINE_FORBIDDEN_IN_PROD")
+            self.assertFalse((proj / "renders").exists())
+            self.assertFalse((proj / "06_render_manifest.json").exists())
+
 if __name__ == "__main__":
     unittest.main()

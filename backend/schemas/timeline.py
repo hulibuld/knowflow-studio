@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Literal
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -198,6 +198,8 @@ class TimelineCompiledArtifact(BaseModel):
     schema_version: str = "1.0"
     job_id: str = Field(..., min_length=1)
     fps: int = Field(default=30, ge=24, le=60)
+    aligner_backend: Optional[str] = None
+    dev_only: bool = False
     chapters: List[ChapterTimelineSchema] = Field(..., min_length=1)
 
     @model_validator(mode="after")

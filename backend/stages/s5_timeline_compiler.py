@@ -643,9 +643,14 @@ def compile_timeline_stage(
                 },
             )
 
+    is_dev_timeline = provider.name == "synthetic_dev" or any(
+        "DEV_SYNTHETIC_ALIGNER_USED" in w for ch in compiled_chapters for w in ch.warnings
+    )
     artifact = TimelineCompiledArtifact(
         job_id=script_artifact.job_id,
         fps=fps,
+        aligner_backend=provider.name,
+        dev_only=is_dev_timeline,
         chapters=compiled_chapters,
     )
 
