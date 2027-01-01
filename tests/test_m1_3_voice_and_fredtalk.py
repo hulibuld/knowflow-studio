@@ -550,6 +550,115 @@ class TestM13VoiceProvidersAndStage4(unittest.TestCase):
             self.assertTrue((proj / "04_voice_manifest.json").is_file())
             self.assertFalse((proj / "audio/.voice_checkpoint.json").exists())
 
+    def test_checkpoint_preserves_downstream_chapters_when_ch01_edited_and_interrupted(self) -> None:
+        md_v1 = (
+            "# 改首章中断防重复计费测试\n\n"
+            "## Chapter [ch01] 第一章\n### Beat [b01]\n第一章原始正文内容足够长，用来验证修改首章后不抹除后续章节断点。\n\n"
+            "## Chapter [ch02] 第二章\n### Beat [b01]\n第二章正文内容保持不变，应该在多次中断后持续命中断点缓存。\n\n"
+            "## Chapter [ch03] 第三章\n### Beat [b01]\n第三章正文内容用来触发前两次运行的网络故障与第三次恢复。\n"
+        )
+        md_v2 = md_v1.replace("第一章原始正文内容", "第一章修改后的全新正文")
+        s1 = ScriptCompiledArtifact.model_validate(compile_script_markdown(md_v1, job_id="job_ckpt_edit")[0].artifact)
+        s2 = ScriptCompiledArtifact.model_validate(compile_script_markdown(md_v2, job_id="job_ckpt_edit")[0].artifact)
+        wav = _make_sine_wav_bytes(duration_s=0.6)
+
+        called_texts: List[str] = []
+        fail_on_third_chapter = {"flag": True}
+
+        def transport(url: str, headers: Dict[str, str], body: bytes, timeout_s: float) -> Tuple[int, bytes]:
+            payload = json.loads(body.decode("utf-8"))
+            txt = payload["text"]
+            called_texts.append(txt)
+            if fail_on_third_chapter["flag"] and "第三章" in txt:
+                return 503, b"temporary failure"
+            return 200, wav
+
+        provider = FishAudioAdapter(api_key="fish_test_key_123456", transport_fn=transport, max_retries=0)
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            # Run 1: ch01, ch02 succeed; ch03 fails -> checkpoint has ch01 & ch02
+            with self.assertRaises(TtsError):
+                synthesize_voice_stage(s1, project_dir=proj, provider=provider, voice_id="v1", pre_equalize_fn=_fake_pre_equalize)
+            self.assertEqual(len(called_texts), 3)
+
+            # Run 2: edit ch01 and interrupt again on ch03 -> ch01 re-synthesizes, ch02 hits cache,
+            # and checkpoint MUST still retain ch02 right after ch01 finishes!
+            with self.assertRaises(TtsError):
+                synthesize_voice_stage(s2, project_dir=proj, provider=provider, voice_id="v1", pre_equalize_fn=_fake_pre_equalize)
+            cp_raw = json.loads((proj / "audio/.voice_checkpoint.json").read_text(encoding="utf-8"))
+            self.assertIn("ch01", cp_raw["chapters"])
+            self.assertIn("ch02", cp_raw["chapters"])
+            # Run 2 only called ch01 + ch03 (NOT ch02!)
+            self.assertEqual(len(called_texts), 5)
+            self.assertEqual(sum(1 for t in called_texts if "第二章" in t), 1)
+
+            # Run 3: recover -> only ch03 synthesized; ch01 & ch02 both cache hits
+            fail_on_third_chapter["flag"] = False
+            manifest = synthesize_voice_stage(s2, project_dir=proj, provider=provider, voice_id="v1", pre_equalize_fn=_fake_pre_equalize)
+            self.assertEqual(sum(1 for t in called_texts if "第二章" in t), 1)
+            self.assertTrue(manifest.chapters[0].cache_hit)
+            self.assertTrue(manifest.chapters[1].cache_hit)
+            self.assertFalse(manifest.chapters[2].cache_hit)
+
+    def test_fish_empty_voice_preflight_and_true_peak_gate(self) -> None:
+        script = _compile_sample_script()
+        wav = _make_sine_wav_bytes(duration_s=0.6)
+        calls = {"n": 0}
+
+        def transport(url: str, headers: Dict[str, str], body: bytes, timeout_s: float) -> Tuple[int, bytes]:
+            calls["n"] += 1
+            return 200, wav
+
+        provider = FishAudioAdapter(api_key="fish_test_key_123456", transport_fn=transport)
+        with tempfile.TemporaryDirectory() as td:
+            # Empty voice_id + no ref_audio must fail BEFORE creating project_dir or audio/
+            nonexistent_proj = Path(td) / "should_not_exist"
+            with self.assertRaises(TtsError) as ctx:
+                synthesize_voice_stage(
+                    script,
+                    project_dir=nonexistent_proj,
+                    provider=provider,
+                    voice_id="   ",
+                    pre_equalize_fn=_fake_pre_equalize,
+                )
+            self.assertEqual(ctx.exception.code, "TTS_VOICE_ID_REQUIRED")
+            self.assertFalse(nonexistent_proj.exists())
+            self.assertEqual(calls["n"], 0)
+
+            # True peak > -2.5 dBTP cached in dev mode must be invalidated under prod=True
+            proj_tp = Path(td) / "tp_gate"
+            def hot_tp_eq(
+                raw_audio_bytes: bytes,
+                output_wav_path: Path,
+                *,
+                prod: bool = False,
+                **_: Any,
+            ) -> AudioQCResult:
+                if prod:
+                    raise VoiceStageError("AUDIO_QC_TRUE_PEAK_EXCEEDED", "tp > -2.5 in prod")
+                output_wav_path.parent.mkdir(parents=True, exist_ok=True)
+                output_wav_path.write_bytes(raw_audio_bytes)
+                return AudioQCResult(
+                    duration_ms=1500,
+                    sample_rate_hz=48000,
+                    channels=1,
+                    peak_dbfs=-2.0,
+                    input_i_lufs=-20.0,
+                    input_tp_dbtp=-3.0,
+                    measured_i_lufs=-18.0,
+                    measured_tp_dbtp=-2.0,
+                    loudnorm_mode="linear",
+                    warnings=["AUDIO_QC_TRUE_PEAK_DRIFT_WARN"],
+                )
+
+            m_dev = synthesize_voice_stage(script, project_dir=proj_tp, provider=provider, voice_id="v1", prod=False, pre_equalize_fn=hot_tp_eq)
+            self.assertEqual(m_dev.chapters[0].qc.measured_tp_dbtp, -2.0)
+            self.assertEqual(calls["n"], 1)
+            with self.assertRaises(VoiceStageError) as ctx_tp:
+                synthesize_voice_stage(script, project_dir=proj_tp, provider=provider, voice_id="v1", prod=True, pre_equalize_fn=hot_tp_eq)
+            self.assertEqual(ctx_tp.exception.code, "AUDIO_QC_TRUE_PEAK_EXCEEDED")
+            self.assertEqual(calls["n"], 2)
+
 
 class TestFredTalkM0AndM1Backfill(unittest.TestCase):
     def test_visual_registry_search(self) -> None:
@@ -599,6 +708,37 @@ class TestFredTalkM0AndM1Backfill(unittest.TestCase):
             with self.assertRaises(AssetPackError) as ctx2:
                 import_asset_pack_zip(bad_hash_zip, packs_root=packs_root)
             self.assertIn("SHA256_MISMATCH", str(ctx2.exception))
+
+            # Case-insensitive duplicate entry MUST be rejected on all platforms (prevents macOS APFS overwrite)
+            case_dup_zip = td_path / "case_dup.zip"
+            style_bytes = b"theme: dark\n"
+            case_meta = {
+                "pack_id": "case_dup_v1",
+                "version": "1.0.0",
+                "files": {
+                    "Style.yaml": sha256_bytes(style_bytes),
+                    "style.yaml": sha256_bytes(style_bytes),
+                },
+            }
+            with zipfile.ZipFile(case_dup_zip, "w") as zf:
+                zf.writestr("pack.json", json.dumps(case_meta))
+                zf.writestr("Style.yaml", style_bytes)
+                zf.writestr("style.yaml", style_bytes)
+            with self.assertRaises(AssetPackError) as ctx3:
+                import_asset_pack_zip(case_dup_zip, packs_root=packs_root)
+            self.assertIn("PACK_DUPLICATE_ENTRY", str(ctx3.exception))
+
+            # overwrite=True MUST roll back existing pack if shutil.move fails mid-install
+            from unittest import mock
+            orig_chip = Path(rec.install_dir) / "icons/chip.png"
+            self.assertEqual(orig_chip.read_bytes(), img_bytes)
+            with mock.patch("backend.core.asset_pack.shutil.move", side_effect=OSError("simulated disk full")):
+                with self.assertRaises(OSError):
+                    import_asset_pack_zip(good_zip, packs_root=packs_root, overwrite=True)
+            self.assertTrue(orig_chip.is_file())
+            self.assertEqual(orig_chip.read_bytes(), img_bytes)
+            # No leftover .old backup directory
+            self.assertEqual([p.name for p in packs_root.iterdir() if ".old." in p.name], [])
 
     def test_storyboard_diversity_gate_and_protected_beat(self) -> None:
         md = (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import inspect
 import json
 import math
 import os
@@ -42,6 +43,7 @@ from backend.schemas.script import ScriptCompiledArtifact
 
 TARGET_LUFS = -18.0
 TARGET_TP_DBTP = -3.0
+HARD_TP_CEILING_DBTP = -1.0
 TARGET_LRA = 11.0
 TARGET_SAMPLE_RATE = 48000
 TARGET_CHANNELS = 1
@@ -226,6 +228,7 @@ def pre_equalize_chapter_audio(
     sample_rate: int = TARGET_SAMPLE_RATE,
     channels: int = TARGET_CHANNELS,
     strict_linear: bool = False,
+    prod: bool = False,
     timeout_s: float = 120.0,
 ) -> AudioQCResult:
     """Two-pass FFmpeg loudnorm pre-equalization (-18 LUFS / -3 dBTP, 48 kHz PCM-16 WAV) + audio QC."""
@@ -364,6 +367,12 @@ def pre_equalize_chapter_audio(
                     raise VoiceStageError("LOUDNORM_DYNAMIC_FALLBACK", msg)
                 warnings.append(msg)
 
+            if out_tp > HARD_TP_CEILING_DBTP or (prod and out_tp > target_tp + 0.5):
+                raise VoiceStageError(
+                    "AUDIO_QC_TRUE_PEAK_EXCEEDED",
+                    f"Normalized true peak {out_tp} dBTP exceeds allowed ceiling "
+                    f"(target={target_tp} dBTP, prod={prod}, hard_ceiling={HARD_TP_CEILING_DBTP} dBTP).",
+                )
             if out_tp > target_tp + 0.5:
                 warnings.append(
                     f"AUDIO_QC_TRUE_PEAK_DRIFT_WARN: output_tp={out_tp} dBTP > target {target_tp} dBTP (+0.5 tolerance)"
@@ -695,6 +704,7 @@ def _is_chapter_cache_valid(
     expected_pron_strategy: PronStrategy,
     expected_voice_fingerprint: str,
     strict_linear: bool = False,
+    prod: bool = False,
 ) -> bool:
     if cached is None:
         return False
@@ -709,6 +719,10 @@ def _is_chapter_cache_valid(
     if cached.voice_fingerprint != expected_voice_fingerprint:
         return False
     if strict_linear and cached.qc.loudnorm_mode != "linear":
+        return False
+    if cached.qc.measured_tp_dbtp > HARD_TP_CEILING_DBTP:
+        return False
+    if prod and cached.qc.measured_tp_dbtp > cached.qc.target_tp_dbtp + 0.5:
         return False
     wav_abs = (project_dir / cached.wav_path).resolve()
     proj_abs = project_dir.resolve()
@@ -772,6 +786,11 @@ def synthesize_voice_stage(
                     "TTS_API_KEY_MISSING",
                     "FISH_API_KEY is required for FishAudioAdapter.",
                 )
+            if not (voice_id or "").strip() and ref_audio_path is None:
+                raise TtsError(
+                    "TTS_VOICE_ID_REQUIRED",
+                    "FishAudioAdapter requires either a non-empty --voice-id or --ref-audio.",
+                )
 
     # 2. Structured voice consent gate (persists asset_manifest.json only after all consent & ref_audio checks pass)
     consent_record = enforce_and_persist_voice_consent(
@@ -819,8 +838,36 @@ def synthesize_voice_stage(
     )
 
     eq_fn = pre_equalize_fn or pre_equalize_chapter_audio
+    eq_accepts_prod = False
+    try:
+        eq_sig = inspect.signature(eq_fn)
+        eq_accepts_prod = "prod" in eq_sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in eq_sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        eq_accepts_prod = False
+
     chapter_results: List[ChapterVoiceArtifact] = []
+    # Pre-populate checkpoint_chapters with still-valid chapters from prior runs so editing ch01
+    # and interrupting mid-run never wipes out already-paid downstream chapters (e.g. ch02).
     checkpoint_chapters: Dict[str, ChapterVoiceArtifact] = {}
+    if not force:
+        for ch in script_artifact.chapters:
+            for cand in cached_candidates_by_chapter.get(ch.chapter_id, ()):
+                if _is_chapter_cache_valid(
+                    cand,
+                    project_dir=proj_dir,
+                    expected_audio_hash=ch.audio_hash,
+                    expected_provider=provider.name,
+                    expected_model=expected_model,
+                    expected_pron_strategy=effective_strategy,
+                    expected_voice_fingerprint=expected_voice_fp,
+                    strict_linear=strict_linear,
+                    prod=prod,
+                ):
+                    checkpoint_chapters[ch.chapter_id] = cand
+                    break
+
     all_warnings: List[str] = []
     total_cost = 0.0
 
@@ -836,6 +883,7 @@ def synthesize_voice_stage(
                 expected_pron_strategy=effective_strategy,
                 expected_voice_fingerprint=expected_voice_fp,
                 strict_linear=strict_linear,
+                prod=prod,
             ):
                 matched_cached = cand
                 break
@@ -863,12 +911,17 @@ def synthesize_voice_stage(
 
         wav_rel = f"audio/{ch.chapter_id}.wav"
         wav_abs = proj_dir / wav_rel
+        eq_kwargs: Dict[str, Any] = {
+            "input_format": tts_res.audio_format,
+            "ffmpeg_bin": ffmpeg_bin,
+            "strict_linear": strict_linear,
+        }
+        if eq_accepts_prod:
+            eq_kwargs["prod"] = prod
         qc = eq_fn(
             tts_res.audio_bytes,
             wav_abs,
-            input_format=tts_res.audio_format,
-            ffmpeg_bin=ffmpeg_bin,
-            strict_linear=strict_linear,
+            **eq_kwargs,
         )
         wav_sha = sha256_file(wav_abs)
 

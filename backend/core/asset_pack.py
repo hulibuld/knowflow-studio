@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +13,7 @@ import stat
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import uuid
 import zipfile
 
 from backend.core.storage import atomic_write_json, sha256_file
@@ -164,6 +166,7 @@ def import_asset_pack_zip(
             raise AssetPackError(f"PACK_TOO_MANY_FILES: {len(file_infos)} exceeds limit {max_files}.")
 
         seen_paths: set[str] = set()
+        seen_paths_lower: set[str] = set()
         declared_total = 0
         for info in infos:
             if _is_zip_symlink(info):
@@ -172,9 +175,13 @@ def import_asset_pack_zip(
                 continue
             rel = _validate_zip_member_relpath(info.filename)
             rel_posix = rel.as_posix()
-            if rel_posix in seen_paths:
-                raise AssetPackError(f"PACK_DUPLICATE_ENTRY: duplicate file path {rel_posix!r} in ZIP.")
+            rel_lower = rel_posix.lower()
+            if rel_lower in seen_paths_lower:
+                raise AssetPackError(
+                    f"PACK_DUPLICATE_ENTRY: duplicate file path (case-insensitive) {rel_posix!r} in ZIP."
+                )
             seen_paths.add(rel_posix)
+            seen_paths_lower.add(rel_lower)
             if info.file_size < 0:
                 raise AssetPackError(f"PACK_INVALID_SIZE: negative size for {rel_posix!r}")
             declared_total += info.file_size
@@ -186,7 +193,7 @@ def import_asset_pack_zip(
                 raise AssetPackError(
                     f"PACK_ZIP_BOMB: suspicious compression ratio on {rel_posix!r}."
                 )
-            if rel_posix == ".install_receipt.json":
+            if rel_lower == ".install_receipt.json":
                 raise AssetPackError("PACK_RESERVED_FILE: '.install_receipt.json' is reserved.")
 
         if declared_total >= 1024 * 1024 and (declared_total / max(1, archive_size)) > DEFAULT_MAX_COMPRESSION_RATIO:
@@ -251,9 +258,16 @@ def import_asset_pack_zip(
                 raise AssetPackError("PACK_MANIFEST_INVALID: 'files' must be a non-empty {rel_path: sha256} map.")
 
             declared_paths: set[str] = set()
+            declared_paths_lower: set[str] = set()
             for rel_key, expected_file_sha in files_spec.items():
                 rel_norm = _validate_zip_member_relpath(str(rel_key)).as_posix()
+                rel_norm_lower = rel_norm.lower()
+                if rel_norm_lower in declared_paths_lower:
+                    raise AssetPackError(
+                        f"PACK_DUPLICATE_ENTRY: duplicate manifest file entry (case-insensitive) {rel_norm!r}."
+                    )
                 declared_paths.add(rel_norm)
+                declared_paths_lower.add(rel_norm_lower)
                 if rel_norm not in extracted_files:
                     raise AssetPackError(f"PACK_FILE_MISSING: manifest declares {rel_norm!r} not found in ZIP.")
                 if not isinstance(expected_file_sha, str) or not _SHA256_RE.match(expected_file_sha):
@@ -291,6 +305,7 @@ def import_asset_pack_zip(
             final_dir = raw_target.resolve()
             if dest_root not in final_dir.parents:
                 raise AssetPackError(f"PACK_PATH_ESCAPE: install dir escapes packs_root: {final_dir}")
+            backup_dir: Optional[Path] = None
             if final_dir.exists():
                 if not final_dir.is_dir():
                     raise AssetPackError(
@@ -300,8 +315,19 @@ def import_asset_pack_zip(
                     raise AssetPackError(
                         f"PACK_ALREADY_EXISTS: pack {pack_id!r} already installed at {final_dir}; pass --overwrite to replace."
                     )
-                shutil.rmtree(final_dir)
-            shutil.move(str(stage_root), str(final_dir))
+                backup_dir = dest_root / f".{pack_id}.old.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+                final_dir.rename(backup_dir)
+            try:
+                shutil.move(str(stage_root), str(final_dir))
+            except BaseException:
+                if backup_dir is not None and backup_dir.exists() and not final_dir.exists():
+                    try:
+                        backup_dir.rename(final_dir)
+                    except OSError:
+                        pass
+                raise
+            if backup_dir is not None and backup_dir.exists():
+                shutil.rmtree(backup_dir, ignore_errors=True)
 
     return ImportedAssetPack(
         pack_id=pack_id,
