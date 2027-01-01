@@ -1,6 +1,6 @@
 """M2-3 Selected Video VLM Visual Rhythm & Editing Analyzer (`knowflow ref analyze-visual <local.mp4>`).
 
-Workflow (popular-science video adapted, zero OpenCV / zero PySceneDetect):
+Workflow (popular-science video, zero OpenCV / zero PySceneDetect):
 1. Fail-fast validate video path, numeric bounds, optional transcript/manifest,
    output paths, `--prod` / VLM credentials, and Vision capability probe BEFORE
    extracting frames or incurring VLM costs.

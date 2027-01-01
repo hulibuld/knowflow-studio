@@ -447,7 +447,7 @@ def validate_layout_diversity(
     *,
     strict: bool = False,
 ) -> List[str]:
-    """FredTalk-inspired whole-episode layout diversity gate (`>= 4` beats: <=50% single primitive, no 3x consecutive same primitive+variant)."""
+    """Whole-episode layout diversity gate (`>= 4` beats: <=50% single primitive, no 3x consecutive same primitive+variant)."""
     flat_beats: List[Tuple[str, str, str, Optional[str]]] = []
     for ch in compiled_chapters:
         ch_id = str(ch["chapter_id"])

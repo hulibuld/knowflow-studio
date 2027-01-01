@@ -1,4 +1,4 @@
-"""Unit & integration tests for M1-3 (Stage 4 Voice/TTS/Consent/Loudnorm) + FredTalk M0/M1 backfill."""
+"""Unit & integration tests for M1-3 (Stage 4 Voice/TTS/Consent/Loudnorm) + M0/M1 asset-pack, registry & layout-diversity backfill."""
 
 from __future__ import annotations
 
@@ -660,7 +660,7 @@ class TestM13VoiceProvidersAndStage4(unittest.TestCase):
             self.assertEqual(calls["n"], 2)
 
 
-class TestFredTalkM0AndM1Backfill(unittest.TestCase):
+class TestM0AndM1AssetAndLayoutBackfill(unittest.TestCase):
     def test_visual_registry_search(self) -> None:
         reg = load_visual_registry()
         self.assertGreaterEqual(len(reg["primitives"]), 10)

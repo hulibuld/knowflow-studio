@@ -1,4 +1,4 @@
-"""FredTalk-inspired local visual/style asset-pack ZIP importer and searchable visual registry."""
+"""Local visual/style asset-pack ZIP importer and searchable visual registry."""
 
 from __future__ import annotations
 
