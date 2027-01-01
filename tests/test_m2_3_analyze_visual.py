@@ -669,5 +669,64 @@ class TestM23AnalyzeVisual(unittest.TestCase):
 
 
 
+
+
+    def test_external_review_stale_frames_cleanup_and_raw_decode_json(self) -> None:
+        # 1. VLM JSON wrapped with leading/trailing text containing curly braces
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fp = root / "f1.jpg"
+            fp.write_bytes(b"\xff\xd8\xff\xd9")
+            wrapped_content = (
+                "Intro {not-json} prefix:\n"
+                "```json\n"
+                '{"estimated_visual_change_s": 4.4, "dominant_shot_types": ["data_chart"]}\n'
+                "```\n"
+                "Note: unit is {seconds} and threshold is {3.5}."
+            )
+            body = json.dumps({"choices": [{"message": {"content": wrapped_content}}]}).encode("utf-8")
+            client = OpenAICompatVisionClient(
+                api_key="sk-test",
+                base_url="https://api.openai.com/v1",
+                transport=lambda r, t: (200, {}, body),
+                max_retries=0,
+            )
+            out = client.analyze_frames(
+                [SampledFrame(index=1, timestamp_s=0.0, path=fp, source="uniform", scdet_score=None)],
+                duration_s=10.0,
+                scdet_events=[],
+                transcript_segments=[],
+            )
+            self.assertEqual(out.estimated_visual_change_s, 4.4)
+            self.assertEqual(out.dominant_shot_types, ["data_chart"])
+
+            # 2. keep_frames=True re-run cleans stale frame_*.jpg while preserving non-frame user files
+            vid = root / "sample.mp4"
+            vid.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            out_dir = root / "out_rerun"
+            frames_dir = out_dir / "frames"
+            frames_dir.mkdir(parents=True)
+            (frames_dir / "frame_001_uniform_0ms.jpg").write_bytes(b"old1")
+            (frames_dir / "frame_002_uniform_2500ms.jpg").write_bytes(b"old2")
+            (frames_dir / "frame_003_scdet_4100ms.jpg").write_bytes(b"old3")
+            (frames_dir / "README.txt").write_text("keep me", encoding="utf-8")
+
+            def _fake_extract_1(video_path, tmpdir, plan, max_long_edge=768):
+                nf = Path(tmpdir) / "frame_001_uniform_0ms.jpg"
+                nf.write_bytes(b"new1")
+                return [SampledFrame(index=1, timestamp_s=0.0, path=nf, source="uniform", scdet_score=None)]
+
+            with (
+                mock.patch("backend.ref.analyze_visual.probe_video_duration_s", return_value=3.0),
+                mock.patch("backend.ref.analyze_visual.detect_scdet_timestamps", return_value=([], None)),
+                mock.patch("backend.ref.analyze_visual.extract_sampled_frames", side_effect=_fake_extract_1),
+            ):
+                analyze_visual_video(vid, output_dir=out_dir, vlm_backend="dev_stub", keep_frames=True, max_frames=1)
+
+            remaining = sorted(p.name for p in frames_dir.iterdir())
+            self.assertEqual(remaining, ["README.txt", "frame_001_uniform_0ms.jpg"])
+            self.assertEqual((frames_dir / "frame_001_uniform_0ms.jpg").read_bytes(), b"new1")
+
+
 if __name__ == "__main__":
     unittest.main()

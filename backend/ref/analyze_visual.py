@@ -225,15 +225,26 @@ def _parse_vlm_json_payload(raw_text: str) -> Dict[str, Any]:
     try:
         obj = json.loads(cleaned)
     except json.JSONDecodeError:
-        # Attempt extracting first balanced JSON object
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end > start:
+        # Scan for the first valid JSON object using JSONDecoder.raw_decode()
+        decoder = json.JSONDecoder()
+        obj = None
+        pos = 0
+        last_err: Optional[Exception] = None
+        while True:
+            idx = cleaned.find("{", pos)
+            if idx == -1:
+                break
             try:
-                obj = json.loads(cleaned[start : end + 1])
+                candidate, _ = decoder.raw_decode(cleaned, idx)
+                if isinstance(candidate, dict):
+                    obj = candidate
+                    break
             except json.JSONDecodeError as exc:
-                raise RefVisualError("VLM_RESPONSE_INVALID_JSON", f"VLM returned invalid JSON: {exc}") from exc
-        else:
+                last_err = exc
+            pos = idx + 1
+        if obj is None:
+            if last_err is not None:
+                raise RefVisualError("VLM_RESPONSE_INVALID_JSON", f"VLM returned invalid JSON: {last_err}") from last_err
             raise RefVisualError("VLM_RESPONSE_INVALID_JSON", "VLM response did not contain a JSON object.")
     if not isinstance(obj, dict):
         raise RefVisualError("VLM_RESPONSE_INVALID_JSON", f"VLM JSON root must be object, got {type(obj).__name__}")
@@ -1419,6 +1430,16 @@ def analyze_visual_video(
                                     tmp_copy.unlink(missing_ok=True)
                                 except OSError:
                                     pass
+                    written_names = {f.path.name for f in frames}
+                    for existing in frames_dest.iterdir():
+                        if (
+                            existing.name not in written_names
+                            and existing.name.startswith("frame_")
+                            and existing.name.endswith(".jpg")
+                            and not existing.is_symlink()
+                            and existing.is_file()
+                        ):
+                            existing.unlink(missing_ok=True)
                     kept_frames_dir = frames_dest
         except RefManifestError as exc:
             raise RefVisualError(exc.code, exc.message) from exc
