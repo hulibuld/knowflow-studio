@@ -860,5 +860,216 @@ class TestM15RenderAndPrimitives(unittest.TestCase):
             self.assertFalse((proj / "renders").exists())
             self.assertFalse((proj / "06_render_manifest.json").exists())
 
+
+    def test_11_pipe_deadlock_broken_pipe_deferred_commit_and_offline_font_face(self) -> None:
+        import base64
+        import os
+        import subprocess
+        import sys
+        import types
+        from unittest import mock
+
+        from backend.render.engine import PlaywrightCdpRenderBackend
+
+        # 1) Offline @font-face injection in render_beat_scene_html when fonts_dir has cached OTFs
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp) / "fonts"
+            fdir.mkdir()
+            (fdir / "NotoSansCJKsc-Regular.otf").write_bytes(b"OTTO" + b"\x00" * 16)
+            (fdir / "NotoSansCJKsc-Bold.otf").write_bytes(b"OTTO" + b"\x00" * 16)
+            html_with_fonts = render_beat_scene_html(
+                EditorialCardPayload(title="离线字体", bullets=["绑定测试"]),
+                font_family="Noto Sans CJK SC",
+                fonts_dir=fdir,
+            )
+            self.assertIn("@font-face", html_with_fonts)
+            self.assertIn("NotoSansCJKsc-Regular.otf", html_with_fonts)
+            self.assertIn("NotoSansCJKsc-Bold.otf", html_with_fonts)
+            self.assertIn("font-weight: 400", html_with_fonts)
+            self.assertIn("font-weight: 700", html_with_fonts)
+
+        # 2) Deferred Auto-Repair commit: if layout QA STILL fails after Stage 3 passes and exhausts retries,
+        #    03_storyboard.yaml on disk MUST remain byte-for-byte untouched (no dirty write, no .bak, no .tmp.yaml)
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            sb_path, tl_path = _make_six_primitive_project(proj)
+            sb_yaml = proj / "03_storyboard.yaml"
+            orig_yaml_text = (
+                "schema_version: '1.0'\n"
+                "chapters:\n"
+                "  - chapter_id: ch01\n"
+                "    theme_id: editorial_light\n"
+                "    beats:\n"
+                "      - beat_id: b01\n"
+                "        payload:\n"
+                "          primitive: editorial_card\n"
+                "          # ORIGINAL_MUST_SURVIVE\n"
+                "          title: 原始标题\n"
+                "          bullets: [原始要点]\n"
+            )
+            sb_yaml.write_text(orig_yaml_text, encoding="utf-8")
+            sb_art = StoryboardCompiledArtifact.model_validate_json(sb_path.read_text(encoding="utf-8"))
+            tl_art = TimelineCompiledArtifact.model_validate_json(tl_path.read_text(encoding="utf-8"))
+
+            class _StillOverflowBackend(StubDevRenderBackend):
+                name = "still_ov"
+                def render_chapter(self, **kwargs):
+                    raise RenderLayoutError(
+                        "RENDER_LAYOUT_OVERFLOW",
+                        "still overflowing after patch",
+                        chapter_id="ch01",
+                        beat_id="b01",
+                        failed_checks=[],
+                    )
+
+            with self.assertRaises(RenderLayoutError):
+                compile_render_stage(
+                    sb_art,
+                    tl_art,
+                    project_dir=proj,
+                    backend=_StillOverflowBackend(encode_mp4=False),
+                    storyboard_yaml_path=sb_yaml,
+                    layout_repair_fn=lambda ch, b, chk, att: {
+                        "payload": {"primitive": "editorial_card", "title": f"补丁{att}", "bullets": ["短"]}
+                    },
+                    stage3_recompile_fn=lambda _p: sb_art,
+                    max_repair_retries=2,
+                )
+            self.assertEqual(sb_yaml.read_text(encoding="utf-8"), orig_yaml_text)
+            self.assertFalse((proj / "03_storyboard.yaml.bak").exists())
+            self.assertEqual(list(proj.glob("*.tmp.yaml")), [])
+
+        # 3) PlaywrightCdpRenderBackend: stdout=DEVNULL, stderr=file (not PIPE), start_new_session=True,
+        #    BrokenPipeError -> RenderError("FFMPEG_ENCODE_FAILED") with stderr diagnostics, and add_style_tag
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp)
+            fdir = proj / "fonts"
+            fdir.mkdir()
+            (fdir / "NotoSansCJKsc-Regular.otf").write_bytes(b"OTTO" + b"\x00" * 16)
+            out_mp4 = proj / "ch01.mp4"
+            observed: Dict[str, Any] = {"style_tags": [], "popen_kwargs": None}
+
+            class _FakePage:
+                def set_content(self, html, wait_until="load"):
+                    pass
+                def add_style_tag(self, content=""):
+                    observed["style_tags"].append(content)
+                def evaluate(self, expr, arg=None):
+                    if "scrollWidth" in expr:
+                        return {
+                            "overflow_x_px": 0.0,
+                            "overflow_y_px": 0.0,
+                            "fonts_ready": True,
+                            "missing_glyphs": False,
+                            "content_boxes": [{"x": 100, "y": 100, "width": 500, "height": 200}],
+                        }
+                    return {"frame": 0, "progress": 1.0}
+                def close(self):
+                    pass
+
+            class _FakeCdp:
+                def send(self, method, params=None):
+                    return {"data": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii")}
+
+            class _FakeContext:
+                def new_page(self):
+                    return _FakePage()
+                def new_cdp_session(self, page):
+                    return _FakeCdp()
+                def close(self):
+                    pass
+
+            class _FakeBrowser:
+                def new_context(self, **kwargs):
+                    return _FakeContext()
+                def close(self):
+                    pass
+
+            class _FakeChromium:
+                def launch(self, **kwargs):
+                    observed["launch_args"] = kwargs.get("args", [])
+                    return _FakeBrowser()
+
+            class _FakePwCtx:
+                def __enter__(self):
+                    return types.SimpleNamespace(chromium=_FakeChromium())
+                def __exit__(self, *args):
+                    return False
+
+            fake_pw_mod = types.ModuleType("playwright.sync_api")
+            fake_pw_mod.sync_playwright = lambda: _FakePwCtx()  # type: ignore[attr-defined]
+            fake_pw_pkg = types.ModuleType("playwright")
+            fake_pw_pkg.sync_api = fake_pw_mod  # type: ignore[attr-defined]
+
+            class _BrokenStdin:
+                closed = False
+                def write(self, data):
+                    raise BrokenPipeError("pipe closed early")
+                def close(self):
+                    self.closed = True
+
+            class _FakeProc:
+                pid = 999999
+                returncode = 1
+                stdout = None
+                stderr = None
+                def __init__(self, stderr_fh):
+                    self.stdin = _BrokenStdin()
+                    stderr_fh.write(b"x264 encoder init failed: invalid preset\n")
+                    stderr_fh.flush()
+                def poll(self):
+                    return 1
+                def wait(self, timeout=None):
+                    return 1
+
+            def _fake_popen(cmd, **kwargs):
+                observed["popen_kwargs"] = kwargs
+                return _FakeProc(kwargs["stderr"])
+
+            from backend.render.engine import BeatRenderPlan
+            sb_beat = BeatStoryboardSchema(
+                chapter_id="ch01",
+                beat_id="b01",
+                payload=EditorialCardPayload(title="T", bullets=["B"]),
+            )
+            bp = BeatRenderPlan(
+                chapter_id="ch01",
+                beat_id="b01",
+                beat_storyboard=sb_beat,
+                start_frame=0,
+                end_frame=3,
+                frame_count=3,
+                max_subtitle_lines=1,
+                safe_zone_bottom_px=216,
+                check_frames=[0, 2],
+                scene_html=render_beat_scene_html(sb_beat.payload),
+            )
+            be = PlaywrightCdpRenderBackend(ffmpeg_bin="ffmpeg", fonts_dir=fdir)
+            with mock.patch.dict(
+                sys.modules,
+                {"playwright": fake_pw_pkg, "playwright.sync_api": fake_pw_mod},
+            ), mock.patch("backend.render.engine.shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+                "backend.render.engine.subprocess.Popen", side_effect=_fake_popen
+            ):
+                with self.assertRaises(RenderError) as ctx_bp:
+                    be.render_chapter(
+                        chapter_id="ch01",
+                        beat_plans=[bp],
+                        output_mp4_path=out_mp4,
+                        width=1920,
+                        height=1080,
+                        fps=30,
+                        ai_badge_box_px=None,
+                    )
+            self.assertEqual(ctx_bp.exception.code, "FFMPEG_ENCODE_FAILED")
+            self.assertIn("x264 encoder init failed", ctx_bp.exception.message)
+            self.assertEqual(observed["popen_kwargs"]["stdout"], subprocess.DEVNULL)
+            self.assertNotEqual(observed["popen_kwargs"]["stderr"], subprocess.PIPE)
+            if os.name == "posix":
+                self.assertTrue(observed["popen_kwargs"].get("start_new_session"))
+            self.assertIn("--allow-file-access-from-files", observed["launch_args"])
+            self.assertTrue(any("@font-face" in s for s in observed["style_tags"]))
+            self.assertEqual(list(proj.glob("*.stderr.*.log")), [])
+
 if __name__ == "__main__":
     unittest.main()

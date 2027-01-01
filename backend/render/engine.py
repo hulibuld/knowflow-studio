@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Protocol, Sequence
 
+from backend.core.lock import ProcessTreeGuard, terminate_process_tree
 from backend.core.storage import sha256_file
+from backend.templates.primitives import build_offline_font_face_css
 from backend.render.layout import (
     DOM_LAYOUT_PROBE_JS,
     compute_safe_zone_box,
@@ -175,11 +178,15 @@ class PlaywrightCdpRenderBackend:
         ffmpeg_bin: Optional[str] = None,
         crf: int = 18,
         preset: str = "medium",
+        fonts_dir: Optional[Path | str] = "~/.cache/knowflow/fonts",
+        font_family: str = "Noto Sans CJK SC",
     ) -> None:
         self.headless = bool(headless)
         self.ffmpeg_bin = ffmpeg_bin or shutil.which("ffmpeg") or "ffmpeg"
         self.crf = int(crf)
         self.preset = str(preset)
+        self.fonts_dir = fonts_dir
+        self.font_family = font_family
 
     def render_chapter(
         self,
@@ -230,6 +237,7 @@ class PlaywrightCdpRenderBackend:
                     "--disable-dev-shm-usage",
                     "--font-render-hinting=none",
                     "--enable-gpu-rasterization",
+                    "--allow-file-access-from-files",
                 ],
             )
             context = None
@@ -241,9 +249,14 @@ class PlaywrightCdpRenderBackend:
                 )
                 page = context.new_page()
                 cdp = context.new_cdp_session(page)
+                offline_font_css = build_offline_font_face_css(
+                    self.font_family, fonts_dir=self.fonts_dir
+                )
                 # Pass 1: Layout & collision QA across ALL check_frames BEFORE encoding
                 for bp in beat_plans:
                     page.set_content(bp.scene_html, wait_until="load")
+                    if offline_font_css and "@font-face" not in bp.scene_html and hasattr(page, "add_style_tag"):
+                        page.add_style_tag(content=offline_font_css)
                     page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
                     safe_box = compute_safe_zone_box(
                         canvas_width=width,
@@ -320,40 +333,88 @@ class PlaywrightCdpRenderBackend:
                     "+faststart",
                     str(tmp_mp4),
                 ]
-                proc = subprocess.Popen(
-                    ffmpeg_cmd,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                assert proc.stdin is not None
+                stderr_tmp = output_mp4_path.parent / f".{output_mp4_path.name}.stderr.{id(beat_plans)}.log"
+
+                def _read_stderr_log() -> str:
+                    try:
+                        if stderr_tmp.is_file():
+                            return stderr_tmp.read_text(encoding="utf-8", errors="replace").strip()[:500]
+                    except Exception:
+                        pass
+                    return ""
+
                 try:
-                    for bp in beat_plans:
-                        if bp.frame_count <= 0:
-                            continue
-                        page.set_content(bp.scene_html, wait_until="load")
-                        page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
-                        for f_idx in range(bp.frame_count):
-                            page.evaluate(
-                                "([f, total, r]) => window.__knowflowSetFrame(f, total, r)",
-                                [f_idx, bp.frame_count, fps],
+                    with open(stderr_tmp, "w+b") as stderr_fh, ProcessTreeGuard(
+                        install_signal_handlers=False
+                    ) as proc_guard:
+                        popen_kwargs: Dict[str, Any] = {
+                            "stdin": subprocess.PIPE,
+                            "stdout": subprocess.DEVNULL,
+                            "stderr": stderr_fh,
+                        }
+                        if os.name == "posix":
+                            popen_kwargs["start_new_session"] = True
+                        proc = proc_guard.track(subprocess.Popen(ffmpeg_cmd, **popen_kwargs))
+                        assert proc.stdin is not None
+                        try:
+                            for bp in beat_plans:
+                                if bp.frame_count <= 0:
+                                    continue
+                                page.set_content(bp.scene_html, wait_until="load")
+                                if (
+                                    offline_font_css
+                                    and "@font-face" not in bp.scene_html
+                                    and hasattr(page, "add_style_tag")
+                                ):
+                                    page.add_style_tag(content=offline_font_css)
+                                page.evaluate(
+                                    "() => document.fonts ? document.fonts.ready : Promise.resolve()"
+                                )
+                                for f_idx in range(bp.frame_count):
+                                    page.evaluate(
+                                        "([f, total, r]) => window.__knowflowSetFrame(f, total, r)",
+                                        [f_idx, bp.frame_count, fps],
+                                    )
+                                    shot = cdp.send("Page.captureScreenshot", {"format": "png"})
+                                    png_bytes = base64.b64decode(shot["data"])
+                                    proc.stdin.write(png_bytes)
+                            proc.stdin.close()
+                            proc.wait(timeout=300)
+                        except BrokenPipeError as exc:
+                            try:
+                                if not proc.stdin.closed:
+                                    proc.stdin.close()
+                            except Exception:
+                                pass
+                            try:
+                                proc.wait(timeout=10)
+                            except Exception:
+                                terminate_process_tree(proc)
+                            stderr_fh.flush()
+                            if tmp_mp4.exists():
+                                tmp_mp4.unlink(missing_ok=True)
+                            err_msg = _read_stderr_log() or str(exc)
+                            raise RenderError(
+                                "FFMPEG_ENCODE_FAILED",
+                                f"FFmpeg pipe broken: {err_msg}",
+                            ) from exc
+                        except Exception:
+                            terminate_process_tree(proc)
+                            if tmp_mp4.exists():
+                                tmp_mp4.unlink(missing_ok=True)
+                            raise
+                        stderr_fh.flush()
+                        if proc.returncode != 0 or not tmp_mp4.is_file():
+                            if tmp_mp4.exists():
+                                tmp_mp4.unlink(missing_ok=True)
+                            err_msg = _read_stderr_log()
+                            raise RenderError(
+                                "FFMPEG_ENCODE_FAILED",
+                                f"FFmpeg pipe failed (rc={proc.returncode}): {err_msg}",
                             )
-                            shot = cdp.send("Page.captureScreenshot", {"format": "png"})
-                            png_bytes = base64.b64decode(shot["data"])
-                            proc.stdin.write(png_bytes)
-                    proc.stdin.close()
-                    _, stderr_bytes = proc.communicate(timeout=300)
-                except Exception:
-                    proc.kill()
-                    proc.wait(timeout=10)
-                    if tmp_mp4.exists():
-                        tmp_mp4.unlink(missing_ok=True)
-                    raise
-                if proc.returncode != 0 or not tmp_mp4.is_file():
-                    if tmp_mp4.exists():
-                        tmp_mp4.unlink(missing_ok=True)
-                    err_msg = (stderr_bytes or b"").decode("utf-8", errors="replace").strip()[:300]
-                    raise RenderError("FFMPEG_ENCODE_FAILED", f"FFmpeg pipe failed: {err_msg}")
+                finally:
+                    if stderr_tmp.exists():
+                        stderr_tmp.unlink(missing_ok=True)
                 tmp_mp4.replace(output_mp4_path)
             finally:
                 # Reclaim browser memory per chapter (nested finally guarantees browser.close())

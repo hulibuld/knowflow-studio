@@ -206,12 +206,17 @@ class ProcessTreeGuard:
         self._prev_sigint: Any = None
         self._prev_sigterm: Any = None
 
+    def track(self, proc: subprocess.Popen[Any]) -> subprocess.Popen[Any]:
+        self._procs.append(proc)
+        return proc
+
     def spawn(
         self,
         args: Sequence[str],
         *,
         cwd: Optional[Path | str] = None,
         env: Optional[dict[str, str]] = None,
+        stdin: Any = None,
         stdout: Any = subprocess.PIPE,
         stderr: Any = subprocess.PIPE,
         text: bool = False,
@@ -223,6 +228,8 @@ class ProcessTreeGuard:
             "stderr": stderr,
             "text": text,
         }
+        if stdin is not None:
+            kwargs["stdin"] = stdin
         if os.name == "posix":
             kwargs["start_new_session"] = True
         elif os.name == "nt":  # pragma: no cover

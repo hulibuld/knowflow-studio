@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import math
 import re
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -383,6 +384,41 @@ def _render_media_stage_body(
     )
 
 
+
+_OFFLINE_FONT_FILES = (
+    ("NotoSansCJKsc-Regular.otf", 400, "opentype"),
+    ("NotoSansCJKsc-Bold.otf", 700, "opentype"),
+)
+
+
+def _sanitize_font_family(font_family: str) -> str:
+    return _esc(re.sub(r'[\r\n\x00"\\\'{};()<>]', "", str(font_family or "")).strip() or "Noto Sans SC")
+
+
+def build_offline_font_face_css(
+    font_family: str = "Noto Sans CJK SC",
+    fonts_dir: Optional[Path | str] = None,
+) -> str:
+    """Build `@font-face` CSS rules pointing to local cached Noto Sans CJK SC OTF files if present."""
+    if fonts_dir is None:
+        return ""
+    fdir = Path(str(fonts_dir)).expanduser()
+    if not fdir.is_dir():
+        return ""
+    safe_font = _sanitize_font_family(font_family)
+    rules: List[str] = []
+    for filename, weight, fmt in _OFFLINE_FONT_FILES:
+        fp = fdir / filename
+        if fp.is_file():
+            uri = fp.resolve().as_uri()
+            rules.append(
+                f'  @font-face {{ font-family: "{safe_font}"; '
+                f'src: url("{uri}") format("{fmt}"); '
+                f"font-weight: {weight}; font-style: normal; font-display: block; }}"
+            )
+    return "\n".join(rules)
+
+
 def render_beat_scene_html(
     payload: PrimitivePayload,
     *,
@@ -398,6 +434,7 @@ def render_beat_scene_html(
     fps: int = 30,
     breathing_tail_frames: int = 0,
     asset_data_uri: Optional[str] = None,
+    fonts_dir: Optional[Path | str] = None,
 ) -> str:
     """Render a self-contained deterministic HTML5/SVG scene for a single Beat.
 
@@ -447,7 +484,8 @@ def render_beat_scene_html(
     small_px = max(12, int(round(22 * scale)))
     card_pad = max(18, int(round(48 * scale)))
     radius = max(10, int(round(24 * scale)))
-    safe_font = _esc(re.sub(r'[\r\n\x00"\\\'{};()<>]', "", str(font_family or "")).strip() or "Noto Sans SC")
+    safe_font = _sanitize_font_family(font_family)
+    font_face_css = build_offline_font_face_css(font_family, fonts_dir=fonts_dir)
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -456,6 +494,7 @@ def render_beat_scene_html(
 <meta name="viewport" content="width={canvas_width}, height={canvas_height}, initial-scale=1.0" />
 <title>KnowFlow Scene</title>
 <style>
+{font_face_css}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{
     width: {canvas_width}px;

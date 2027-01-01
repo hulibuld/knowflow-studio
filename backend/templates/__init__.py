@@ -13,6 +13,7 @@ __all__ = [
     "PrimitiveSpec",
     "RenderTheme",
     "THEMES",
+    "build_offline_font_face_css",
     "get_primitive_check_frames",
     "render_beat_scene_html",
     "resolve_theme",

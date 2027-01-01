@@ -426,6 +426,7 @@ def _build_chapter_beat_plans(
             fps=tl_ch.fps,
             breathing_tail_frames=tl_beat.breathing_tail_frames,
             asset_data_uri=asset_uri,
+            fonts_dir=style.fontsdir,
         )
         scene_rel: Optional[str] = None
         if write_scene_html:
@@ -673,116 +674,137 @@ def compile_render_stage(
         mp4_out = renders_dir / f"{ch_id}.mp4"
         repair_counts_by_beat: Dict[str, int] = {}
         attempt = 0
-
-        while True:
-            beat_plans = _build_chapter_beat_plans(
-                sb_ch=sb_ch,
-                tl_ch=tl_ch,
-                style=style,
-                width=width,
-                height=height,
-                scale=scale,
-                ai_label_enabled=ai_label_enabled,
-                ai_badge_box_px=ai_badge_box_px if ai_label_enabled else None,
-                media_data_uris=media_uris_by_ch[ch_id],
-                write_scene_html=write_scene_html,
-                scenes_dir=scenes_dir,
-            )
-            try:
-                backend_res = backend.render_chapter(
-                    chapter_id=ch_id,
-                    beat_plans=beat_plans,
-                    output_mp4_path=mp4_out,
-                    width=width,
-                    height=height,
-                    fps=tl_ch.fps,
-                    ai_badge_box_px=ai_badge_box_px if ai_label_enabled else None,
-                    prod=prod,
-                )
-                break
-            except RenderLayoutError as exc:
-                if (
-                    layout_repair_fn is None
-                    or storyboard_yaml_path is None
-                    or stage3_recompile_fn is None
-                    or attempt >= repair_cap
-                ):
-                    raise
-                attempt += 1
-                patched_beat = layout_repair_fn(
-                    exc.chapter_id, exc.beat_id, exc.failed_checks, attempt
-                )
-                if not patched_beat:
-                    raise
-                # Transactional comment-preserving YAML patch: validate on temp file before touching original
-                sb_yaml_p = Path(storyboard_yaml_path)
-                bak_yaml_p = sb_yaml_p.with_name(sb_yaml_p.name + ".bak")
-                if bak_yaml_p.is_symlink():
-                    raise RenderStageError(
-                        "RENDER_STORYBOARD_SYMLINK",
-                        f"Refusing to write storyboard backup through symlink: {bak_yaml_p.name}",
-                    ) from exc
-                original_yaml_bytes = sb_yaml_p.read_bytes()
-                tmp_yaml_p = sb_yaml_p.parent / f".{sb_yaml_p.name}.repair.{attempt}.tmp.yaml"
-                try:
-                    _patch_beat_in_storyboard_yaml(
-                        sb_yaml_p,
-                        chapter_id=exc.chapter_id,
-                        beat_id=exc.beat_id,
-                        patched_beat=patched_beat,
-                        target_path=tmp_yaml_p,
-                    )
-                    recompiled_sb = stage3_recompile_fn(tmp_yaml_p)
-                    recompiled_map = {c.chapter_id: c for c in recompiled_sb.chapters}
-                    if ch_id not in recompiled_map:
-                        raise RenderStageError(
-                            "RENDER_REPAIR_CHAPTER_LOST",
-                            f"Stage 3 recompile after repair dropped chapter {ch_id}.",
-                        ) from exc
-                    sb_ch = recompiled_map[ch_id]
-                    expected_beats = [b.beat_id for b in tl_ch.beats]
-                    recompiled_beats = [b.beat_id for b in sb_ch.beats]
-                    if recompiled_beats != expected_beats:
-                        raise RenderStageError(
-                            "RENDER_REPAIR_BEAT_MISMATCH",
-                            f"Stage 3 recompile after repair changed beat IDs in {ch_id}: "
-                            f"expected={expected_beats}, got={recompiled_beats}.",
-                        ) from exc
-                    # Re-validate all media_stage assets in the recompiled chapter (fail-closed)
-                    repaired_shas: Dict[str, str] = {}
-                    repaired_uris: Dict[str, str] = {}
-                    for b in sb_ch.beats:
-                        if isinstance(b.payload, MediaStagePayload):
-                            _, sha_val, uri_val = _resolve_media_asset(
-                                b.payload.asset_id,
-                                project_dir=proj_dir,
-                                asset_manifest=asset_manifest,
-                                prod=prod,
-                            )
-                            repaired_shas[b.payload.asset_id] = sha_val
-                            repaired_uris[b.payload.asset_id] = uri_val
-                    # All gates passed: save one-time .bak backup and atomically commit patched YAML
-                    if not bak_yaml_p.exists():
-                        atomic_write_text(bak_yaml_p, original_yaml_bytes.decode("utf-8"))
-                    tmp_yaml_p.replace(sb_yaml_p)
-                finally:
-                    if tmp_yaml_p.exists():
-                        tmp_yaml_p.unlink(missing_ok=True)
-                media_shas_by_ch[ch_id] = repaired_shas
-                media_uris_by_ch[ch_id] = repaired_uris
-                sb_by_id[ch_id] = sb_ch
-                repair_counts_by_beat[exc.beat_id] = repair_counts_by_beat.get(exc.beat_id, 0) + 1
-                cache_key = _compute_chapter_render_cache_key(
+        pending_yaml_p: Optional[Path] = None
+        original_yaml_bytes: Optional[bytes] = None
+        try:
+            while True:
+                beat_plans = _build_chapter_beat_plans(
                     sb_ch=sb_ch,
                     tl_ch=tl_ch,
-                    backend_name=backend.name,
+                    style=style,
                     width=width,
                     height=height,
                     scale=scale,
                     ai_label_enabled=ai_label_enabled,
-                    style_sha256=style_sha256,
-                    media_shas=media_shas_by_ch[ch_id],
+                    ai_badge_box_px=ai_badge_box_px if ai_label_enabled else None,
+                    media_data_uris=media_uris_by_ch[ch_id],
+                    write_scene_html=write_scene_html,
+                    scenes_dir=scenes_dir,
                 )
+                try:
+                    backend_res = backend.render_chapter(
+                        chapter_id=ch_id,
+                        beat_plans=beat_plans,
+                        output_mp4_path=mp4_out,
+                        width=width,
+                        height=height,
+                        fps=tl_ch.fps,
+                        ai_badge_box_px=ai_badge_box_px if ai_label_enabled else None,
+                        prod=prod,
+                    )
+                    # Layout QA passed: commit staged YAML repair atomically with one-time .bak backup
+                    if pending_yaml_p is not None and storyboard_yaml_path is not None:
+                        sb_yaml_p = Path(storyboard_yaml_path)
+                        bak_yaml_p = sb_yaml_p.with_name(sb_yaml_p.name + ".bak")
+                        if bak_yaml_p.is_symlink():
+                            raise RenderStageError(
+                                "RENDER_STORYBOARD_SYMLINK",
+                                f"Refusing to write storyboard backup through symlink: {bak_yaml_p.name}",
+                            )
+                        if not bak_yaml_p.exists() and original_yaml_bytes is not None:
+                            atomic_write_text(bak_yaml_p, original_yaml_bytes.decode("utf-8"))
+                        pending_yaml_p.replace(sb_yaml_p)
+                        pending_yaml_p = None
+                    break
+                except RenderLayoutError as exc:
+                    if (
+                        layout_repair_fn is None
+                        or storyboard_yaml_path is None
+                        or stage3_recompile_fn is None
+                        or attempt >= repair_cap
+                    ):
+                        raise
+                    attempt += 1
+                    patched_beat = layout_repair_fn(
+                        exc.chapter_id, exc.beat_id, exc.failed_checks, attempt
+                    )
+                    if not patched_beat:
+                        raise
+                    # Transactional comment-preserving YAML patch: stage in temp file until Layout QA passes
+                    sb_yaml_p = Path(storyboard_yaml_path)
+                    bak_yaml_p = sb_yaml_p.with_name(sb_yaml_p.name + ".bak")
+                    if bak_yaml_p.is_symlink():
+                        raise RenderStageError(
+                            "RENDER_STORYBOARD_SYMLINK",
+                            f"Refusing to write storyboard backup through symlink: {bak_yaml_p.name}",
+                        ) from exc
+                    if original_yaml_bytes is None:
+                        original_yaml_bytes = sb_yaml_p.read_bytes()
+                    source_yaml_p = pending_yaml_p if pending_yaml_p is not None else sb_yaml_p
+                    next_tmp_yaml_p = sb_yaml_p.parent / f".{sb_yaml_p.name}.repair.{attempt}.tmp.yaml"
+                    try:
+                        _patch_beat_in_storyboard_yaml(
+                            source_yaml_p,
+                            chapter_id=exc.chapter_id,
+                            beat_id=exc.beat_id,
+                            patched_beat=patched_beat,
+                            target_path=next_tmp_yaml_p,
+                        )
+                        recompiled_sb = stage3_recompile_fn(next_tmp_yaml_p)
+                        recompiled_map = {c.chapter_id: c for c in recompiled_sb.chapters}
+                        if ch_id not in recompiled_map:
+                            raise RenderStageError(
+                                "RENDER_REPAIR_CHAPTER_LOST",
+                                f"Stage 3 recompile after repair dropped chapter {ch_id}.",
+                            ) from exc
+                        sb_ch = recompiled_map[ch_id]
+                        expected_beats = [b.beat_id for b in tl_ch.beats]
+                        recompiled_beats = [b.beat_id for b in sb_ch.beats]
+                        if recompiled_beats != expected_beats:
+                            raise RenderStageError(
+                                "RENDER_REPAIR_BEAT_MISMATCH",
+                                f"Stage 3 recompile after repair changed beat IDs in {ch_id}: "
+                                f"expected={expected_beats}, got={recompiled_beats}.",
+                            ) from exc
+                        # Re-validate all media_stage assets in the recompiled chapter (fail-closed)
+                        repaired_shas: Dict[str, str] = {}
+                        repaired_uris: Dict[str, str] = {}
+                        for b in sb_ch.beats:
+                            if isinstance(b.payload, MediaStagePayload):
+                                _, sha_val, uri_val = _resolve_media_asset(
+                                    b.payload.asset_id,
+                                    project_dir=proj_dir,
+                                    asset_manifest=asset_manifest,
+                                    prod=prod,
+                                )
+                                repaired_shas[b.payload.asset_id] = sha_val
+                                repaired_uris[b.payload.asset_id] = uri_val
+                    except Exception:
+                        if next_tmp_yaml_p.exists():
+                            next_tmp_yaml_p.unlink(missing_ok=True)
+                        raise
+                    # Keep staged patch in pending_yaml_p; do NOT overwrite sb_yaml_p until render_chapter passes
+                    if pending_yaml_p is not None and pending_yaml_p.exists():
+                        pending_yaml_p.unlink(missing_ok=True)
+                    pending_yaml_p = next_tmp_yaml_p
+                    media_shas_by_ch[ch_id] = repaired_shas
+                    media_uris_by_ch[ch_id] = repaired_uris
+                    sb_by_id[ch_id] = sb_ch
+                    repair_counts_by_beat[exc.beat_id] = repair_counts_by_beat.get(exc.beat_id, 0) + 1
+                    cache_key = _compute_chapter_render_cache_key(
+                        sb_ch=sb_ch,
+                        tl_ch=tl_ch,
+                        backend_name=backend.name,
+                        width=width,
+                        height=height,
+                        scale=scale,
+                        ai_label_enabled=ai_label_enabled,
+                        style_sha256=style_sha256,
+                        media_shas=media_shas_by_ch[ch_id],
+                    )
+        finally:
+            if pending_yaml_p is not None and pending_yaml_p.exists():
+                pending_yaml_p.unlink(missing_ok=True)
 
         beat_records = [
             BeatRenderRecordSchema(
