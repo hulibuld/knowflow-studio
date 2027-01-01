@@ -14,7 +14,8 @@ from backend.schemas.timeline import ChapterTimelineSchema, SmartSubCueSchema
 # 2) ASCII alphanumeric words/models with internal punctuation (e.g., GPT-4, Qwen3-ForcedAligner-0.6B)
 # 3) Single non-whitespace character (CJK ideograph, punctuation, symbol)
 _ATOM_RE = re.compile(
-    r"\d+(?:[./]\d+)*(?:%|[年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])?"
+    r"(?<![A-Za-z0-9])\d+(?:-\d+)+(?![℃℉°%年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])"
+    r"|(?<![A-Za-z0-9])[+-]?\d+(?:[./]\d+)*(?:%|[℃℉°年月日时分秒元块万亿千百倍个名次位条项家户卷岁度米克升吨斤瓦伏帧])?"
     r"|[A-Za-z0-9]+(?:[._/:\-+][A-Za-z0-9]+)*%?"
     r"|\S"
 )
@@ -171,7 +172,7 @@ def build_chapter_smartsubs(
         # Anchor beat subtitle window to spoken [min_start_ms, max_end_ms] clamped into beat slot & non-overlapping
         beat_start = max(prev_cue_end_ms, beat.slot_start_ms, beat.min_start_ms)
         beat_end = min(chapter_slot_dur_ms, beat.slot_end_ms, max(beat.max_end_ms, beat.slot_start_ms))
-        if beat_end < beat_start:
+        if beat_end <= beat_start:
             beat_start = max(prev_cue_end_ms, beat.slot_start_ms)
             beat_end = min(chapter_slot_dur_ms, max(beat_start, beat.slot_end_ms))
 

@@ -11,24 +11,39 @@ import urllib.request
 import uuid
 import wave
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from backend.core.telemetry import CostGuard
 from backend.providers.asr.base import (
     AlignerResult,
     AlignerToken,
     AsrError,
+    AsrNoRedirectHandler,
     scrub_asr_secret,
     validate_asr_endpoint_url,
 )
+from backend.providers.llm.openai_compat import parse_retry_after_seconds
 
 # Empty by default so no external endpoint is ever hardcoded; pass --api-url or set QWEN_ALIGNER_API_URL.
 DEFAULT_QWEN_ALIGNER_API_URL = ""
 DEFAULT_QWEN_ALIGNER_MODEL = "Qwen/Qwen3-ForcedAligner-0.6B"
 DEFAULT_QWEN_ALIGNER_USD_PER_MIN = 0.002
 MAX_ALIGN_AUDIO_BYTES = 100 * 1024 * 1024  # 100 MiB safety cap
+MAX_RESPONSE_JSON_BYTES = 32 * 1024 * 1024  # 32 MiB JSON response safety cap
+MAX_ERROR_BODY_BYTES = 4096
+MAX_RETRY_AFTER_S = 60.0
+_NON_RETRYABLE_ASR_CODES = frozenset(
+    {
+        "ASR_REDIRECT_BLOCKED",
+        "ASR_SSRF_BLOCKED",
+        "ASR_RESPONSE_TOO_LARGE",
+        "ASR_INVALID_ENDPOINT",
+        "ASR_INSECURE_HTTP",
+    }
+)
 
-TransportFn = Callable[[str, bytes, Dict[str, str], float], Tuple[int, bytes]]
+TransportResponse = Union[Tuple[int, bytes], Tuple[int, Mapping[str, str], bytes]]
+TransportFn = Callable[[str, bytes, Dict[str, str], float], TransportResponse]
 
 
 def _default_http_transport(
@@ -36,14 +51,37 @@ def _default_http_transport(
     body: bytes,
     headers: Dict[str, str],
     timeout_s: float,
-) -> Tuple[int, bytes]:
+    *,
+    allow_local_http: bool = False,
+) -> Tuple[int, Dict[str, str], bytes]:
+    # Re-validate with fail-closed DNS resolution right before socket open to mitigate DNS rebinding
+    validate_asr_endpoint_url(url, allow_local_http=allow_local_http, resolve_dns=True)
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    opener = urllib.request.build_opener(AsrNoRedirectHandler)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return int(resp.status), resp.read()
+        with opener.open(req, timeout=timeout_s) as resp:
+            status = int(getattr(resp, "status", 200))
+            resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+            chunks: List[bytes] = []
+            total = 0
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_RESPONSE_JSON_BYTES:
+                    raise AsrError(
+                        "ASR_RESPONSE_TOO_LARGE",
+                        f"Aligner response exceeded {MAX_RESPONSE_JSON_BYTES} bytes cap.",
+                    )
+                chunks.append(chunk)
+            return status, resp_headers, b"".join(chunks)
     except urllib.error.HTTPError as exc:
-        err_bytes = exc.read() if exc.fp is not None else b""
-        return int(exc.code), err_bytes
+        err_bytes = exc.read(MAX_ERROR_BODY_BYTES) if exc.fp is not None else b""
+        err_headers = {k.lower(): v for k, v in (exc.headers.items() if exc.headers else [])}
+        return int(exc.code), err_headers, err_bytes
+    except AsrError:
+        raise
     except urllib.error.URLError as exc:
         raise AsrError("ASR_NETWORK_ERROR", f"Aligner network error: {exc.reason}") from exc
     except TimeoutError as exc:
@@ -155,7 +193,11 @@ def _build_multipart_payload(
     model: str,
 ) -> Tuple[bytes, str]:
     boundary = f"----KnowFlowAlignBoundary{uuid.uuid4().hex}"
-    safe_filename = "".join(c for c in filename if c.isalnum() or c in (".", "_", "-")) or "chapter.wav"
+    base_name = Path(filename).name
+    safe_filename = "".join(c for c in base_name if c.isalnum() or c in (".", "_", "-"))
+    while ".." in safe_filename:
+        safe_filename = safe_filename.replace("..", ".")
+    safe_filename = safe_filename.strip(".") or "chapter.wav"
     parts = [
         (
             f"--{boundary}\r\n"
@@ -205,6 +247,7 @@ class Qwen3ForcedAlignerAdapter:
         max_retries: int = 2,
         backoff_s: float = 0.5,
         transport: Optional[TransportFn] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         raw_url = (
             api_url
@@ -238,7 +281,23 @@ class Qwen3ForcedAlignerAdapter:
         self.timeout_s = max(1.0, float(timeout_s))
         self.max_retries = max(0, int(max_retries))
         self.backoff_s = max(0.0, float(backoff_s))
-        self._transport: TransportFn = transport or _default_http_transport
+        self._sleep_fn: Callable[[float], None] = sleep_fn
+        self._transport: TransportFn = transport or self._default_urllib_transport
+
+    def _default_urllib_transport(
+        self,
+        url: str,
+        body: bytes,
+        headers: Dict[str, str],
+        timeout_s: float,
+    ) -> TransportResponse:
+        return _default_http_transport(
+            url,
+            body,
+            headers,
+            timeout_s,
+            allow_local_http=self.allow_local_http,
+        )
 
     def align_chapter(
         self,
@@ -298,23 +357,35 @@ class Qwen3ForcedAlignerAdapter:
 
         for attempt in range(self.max_retries + 1):
             try:
-                status, resp_bytes = self._transport(validated_url, body, headers, self.timeout_s)
+                raw_resp = self._transport(validated_url, body, headers, self.timeout_s)
             except AsrError as exc:
                 scrubbed = scrub_asr_secret(exc.message, secrets)
                 last_err = AsrError(exc.code, scrubbed)
-                if attempt < self.max_retries:
-                    if self.backoff_s > 0:
-                        time.sleep(self.backoff_s * (2**attempt))
-                    continue
-                raise last_err from exc
+                if exc.code in _NON_RETRYABLE_ASR_CODES or attempt >= self.max_retries:
+                    raise last_err from exc
+                if self.backoff_s > 0:
+                    self._sleep_fn(self.backoff_s * (2**attempt))
+                continue
             except Exception as exc:
                 scrubbed = scrub_asr_secret(str(exc), secrets)
                 last_err = AsrError("ASR_TRANSPORT_ERROR", f"Aligner transport error: {scrubbed}")
                 if attempt < self.max_retries:
                     if self.backoff_s > 0:
-                        time.sleep(self.backoff_s * (2**attempt))
+                        self._sleep_fn(self.backoff_s * (2**attempt))
                     continue
                 raise last_err from exc
+
+            if len(raw_resp) == 2:
+                status, resp_bytes = raw_resp
+                resp_headers: Mapping[str, str] = {}
+            else:
+                status, resp_headers, resp_bytes = raw_resp
+
+            if len(resp_bytes) > MAX_RESPONSE_JSON_BYTES:
+                raise AsrError(
+                    "ASR_RESPONSE_TOO_LARGE",
+                    f"Aligner response exceeded {MAX_RESPONSE_JSON_BYTES} bytes cap.",
+                )
 
             if 200 <= status < 300:
                 try:
@@ -354,8 +425,11 @@ class Qwen3ForcedAlignerAdapter:
                 f"Aligner HTTP {status}: {snippet or 'empty error body'}",
             )
             if retryable and attempt < self.max_retries:
-                if self.backoff_s > 0:
-                    time.sleep(self.backoff_s * (2**attempt))
+                retry_after = parse_retry_after_seconds(resp_headers, max_retry_after_s=MAX_RETRY_AFTER_S)
+                if retry_after is not None:
+                    self._sleep_fn(min(MAX_RETRY_AFTER_S, max(0.0, retry_after)))
+                elif self.backoff_s > 0:
+                    self._sleep_fn(self.backoff_s * (2**attempt))
                 continue
             raise last_err
 

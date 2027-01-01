@@ -597,5 +597,111 @@ class TestStage5TimelineCompilerAndCLI(unittest.TestCase):
             loaded = _load_checkpoint_entries(cp, project_dir=proj, expected_job_id="job_1")
             self.assertEqual(loaded, {})
 
+    def test_12_http_hardening_and_smartsub_signed_temp_and_zero_ms_fallback(self) -> None:
+        from backend.core.smartsub import build_chapter_smartsubs
+        from backend.core.span_align import AlignedSpan, BeatTimelineSlot
+        from backend.providers.asr.base import AsrNoRedirectHandler
+        from backend.providers.asr.qwen3_aligner import MAX_RESPONSE_JSON_BYTES, _default_http_transport
+
+        # 1a) AsrNoRedirectHandler blocks 3xx redirects without retrying
+        handler = AsrNoRedirectHandler()
+        with self.assertRaises(AsrError) as ctx:
+            handler.redirect_request(None, None, 302, "Found", {}, _mk_url("http", "127.0.0.1", "/secret"))
+        self.assertEqual(ctx.exception.code, "ASR_REDIRECT_BLOCKED")
+
+        # 1b) Non-retryable ASR_REDIRECT_BLOCKED fails immediately on attempt 1
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_p = Path(tmp) / "ch01.wav"
+            _write_sine_wav(wav_p, duration_ms=1000)
+            calls = {"n": 0}
+            def _redir_transport(url, body, headers, timeout_s):
+                calls["n"] += 1
+                raise AsrError("ASR_REDIRECT_BLOCKED", "HTTP 302 redirect blocked")
+            adapter = Qwen3ForcedAlignerAdapter(
+                api_url=_mk_url("https", "align.example.com", "/align"),
+                max_retries=2,
+                backoff_s=0.0,
+                transport=_redir_transport,
+            )
+            with self.assertRaises(AsrError) as ctx:
+                adapter.align_chapter(wav_p, "你好")
+            self.assertEqual(ctx.exception.code, "ASR_REDIRECT_BLOCKED")
+            self.assertEqual(calls["n"], 1)
+
+            # 1c) Response body exceeding MAX_RESPONSE_JSON_BYTES raises ASR_RESPONSE_TOO_LARGE
+            def _huge_transport(url, body, headers, timeout_s):
+                return 200, {}, b"x" * (MAX_RESPONSE_JSON_BYTES + 1)
+            adapter_huge = Qwen3ForcedAlignerAdapter(
+                api_url=_mk_url("https", "align.example.com", "/align"),
+                max_retries=1,
+                backoff_s=0.0,
+                transport=_huge_transport,
+            )
+            with self.assertRaises(AsrError) as ctx:
+                adapter_huge.align_chapter(wav_p, "你好")
+            self.assertEqual(ctx.exception.code, "ASR_RESPONSE_TOO_LARGE")
+
+            # 1d) _default_http_transport fails closed on DNS error (resolve_dns=True)
+            with mock.patch("socket.getaddrinfo", side_effect=OSError("DNS failure")):
+                with self.assertRaises(AsrError) as ctx:
+                    _default_http_transport(
+                        _mk_url("https", "align.example.com", "/align"), b"body", {}, 5.0
+                    )
+                self.assertEqual(ctx.exception.code, "ASR_DNS_FAILED")
+
+            # 1e) 429 Retry-After header is honored via sleep_fn
+            sleeps = []
+            attempt_n = {"n": 0}
+            def _retry_after_transport(url, body, headers, timeout_s):
+                attempt_n["n"] += 1
+                if attempt_n["n"] == 1:
+                    return 429, {"retry-after": "45"}, b"rate limited"
+                return 200, {}, json.dumps({"tokens": [{"text": "你", "start_ms": 0, "end_ms": 200}]}).encode("utf-8")
+            adapter_ra = Qwen3ForcedAlignerAdapter(
+                api_url=_mk_url("https", "align.example.com", "/align"),
+                max_retries=2,
+                backoff_s=0.5,
+                transport=_retry_after_transport,
+                sleep_fn=sleeps.append,
+            )
+            res = adapter_ra.align_chapter(wav_p, "你")
+            self.assertEqual(len(res.tokens), 1)
+            self.assertEqual(sleeps, [45.0])
+
+        # 2) SmartSub keeps signed numbers and temperature units indivisible (-10℃, -5.5%, +3.2°)
+        atoms = tokenize_atomic_units("今天气温骤降至-10℃且增长-5.5%左右")
+        self.assertIn("-10℃", atoms)
+        self.assertIn("-5.5%", atoms)
+        lines, overflow = wrap_atoms_into_lines(atoms, max_chars_per_line=8)
+        self.assertFalse(overflow)
+        self.assertEqual(lines, ["今天气温骤降至", "-10℃且增长", "-5.5%左右"])
+        self.assertIn("+3.2°", tokenize_atomic_units("偏角+3.2°与-3.5℉"))
+        self.assertIn("-3.5℉", tokenize_atomic_units("偏角+3.2°与-3.5℉"))
+        self.assertIn("2025-01-01", tokenize_atomic_units("发布日期2025-01-01节点A-B完成"))
+
+        # 3) Degenerate 0ms spoken window falls back to beat visual slot [slot_start_ms, slot_end_ms]
+        beats = [
+            BeatTimelineSlot(
+                beat_id="b01", min_start_ms=0, max_end_ms=3000,
+                slot_start_ms=0, slot_end_ms=3000, slot_dur_ms=3000,
+                start_frame=0, end_frame=90, frame_count=90,
+            ),
+            BeatTimelineSlot(
+                beat_id="b02", min_start_ms=3000, max_end_ms=3000,
+                slot_start_ms=3000, slot_end_ms=3500, slot_dur_ms=500,
+                start_frame=90, end_frame=105, frame_count=15,
+            ),
+        ]
+        spans = [
+            AlignedSpan("s1", "b01", "第一句。", "第一句", 0, 3000, 3, 0),
+            AlignedSpan("s2", "b02", "第二句。", "第二句", 3000, 3000, 3, 3),
+        ]
+        cues, _, _ = build_chapter_smartsubs(
+            beats=beats, aligned_spans=spans, style=SubtitleStyleConfig(), chapter_slot_dur_ms=3500
+        )
+        b02_cues = [c for c in cues if c.beat_id == "b02"]
+        self.assertEqual(len(b02_cues), 1)
+        self.assertEqual((b02_cues[0].start_ms, b02_cues[0].end_ms), (3000, 3500))
+
 if __name__ == "__main__":
     unittest.main()

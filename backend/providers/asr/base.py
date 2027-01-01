@@ -7,6 +7,7 @@ import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Protocol, Sequence, runtime_checkable
+import urllib.request
 from urllib.parse import urlparse
 
 _BLOCKED_HOSTNAMES = frozenset(
@@ -95,7 +96,7 @@ def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, *, all
     )
 
 
-def validate_asr_endpoint_url(url: str, *, allow_local_http: bool = False) -> str:
+def validate_asr_endpoint_url(url: str, *, allow_local_http: bool = False, resolve_dns: bool = False) -> str:
     """Validate an ASR/Aligner endpoint URL against SSRF, private IPs, metadata, and embedded creds."""
     raw = (url or "").strip()
     if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
@@ -156,11 +157,11 @@ def validate_asr_endpoint_url(url: str, *, allow_local_http: bool = False) -> st
         if not (allow_local_http and host == "localhost"):
             raise AsrError("ASR_SSRF_BLOCKED", f"ASR endpoint hostname is blocked: {host!r}")
 
-    # Best-effort DNS resolution guard (does not fail if offline/unresolvable during unit tests)
+    # DNS resolution guard: fail-closed when resolve_dns=True (before live socket open)
     try:
         infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
         for info in infos:
-            addr_str = info[4][0]
+            addr_str = str(info[4][0]).split("%", 1)[0]
             try:
                 resolved_ip = ipaddress.ip_address(addr_str)
                 if _is_blocked_ip(resolved_ip, allow_loopback=allow_local_http):
@@ -172,7 +173,18 @@ def validate_asr_endpoint_url(url: str, *, allow_local_http: bool = False) -> st
                 continue
     except AsrError:
         raise
-    except OSError:
-        pass
+    except OSError as exc:
+        if resolve_dns:
+            raise AsrError(
+                "ASR_DNS_FAILED",
+                f"DNS resolution failed for ASR endpoint {host!r}: {exc}",
+            ) from exc
 
     return raw
+
+
+class AsrNoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Fail-closed HTTP redirect blocker to prevent SSRF via 3xx redirects."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise AsrError("ASR_REDIRECT_BLOCKED", f"HTTP {code} redirect blocked for ASR endpoint.")

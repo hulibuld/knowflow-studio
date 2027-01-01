@@ -4,6 +4,7 @@ from .base import (
     AlignerToken,
     AsrAlignerProvider,
     AsrError,
+    AsrNoRedirectHandler,
     scrub_asr_secret,
     validate_asr_endpoint_url,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "AlignerToken",
     "AsrAlignerProvider",
     "AsrError",
+    "AsrNoRedirectHandler",
     "DEFAULT_QWEN_ALIGNER_API_URL",
     "DEFAULT_QWEN_ALIGNER_MODEL",
     "Qwen3ForcedAlignerAdapter",
