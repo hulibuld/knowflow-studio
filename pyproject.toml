@@ -47,6 +47,7 @@ include = ["backend*"]
 
 [tool.setuptools.package-data]
 "backend.assets" = ["*.json", "*.yaml", "*.yml", "*.md"]
+"backend.cli" = ["*.html"]
 
 [tool.ruff]
 line-length = 100

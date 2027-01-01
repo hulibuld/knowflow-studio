@@ -42,6 +42,7 @@ def scrub_text(text: str) -> str:
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 DEFAULT_FRONTEND_DIST: Path = REPO_ROOT / "frontend" / "dist"
+DEFAULT_FALLBACK_HTML: Path = Path(__file__).resolve().with_name("console_fallback.html")
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _JOB_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -721,21 +722,47 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                     remaining -= len(chunk)
 
         def _serve_static(self, req_path: str) -> None:
-            dist = state.frontend_dist
-            if not dist.is_dir() or _has_user_symlink(dist):
-                self._send_json(
-                    503,
-                    {
-                        "ok": False,
-                        "error_code": "FRONTEND_NOT_BUILT",
-                        "message": "Frontend dist not built yet. Run `cd frontend && npm install && npm run build` (or `npm run dev`).",
-                    },
-                )
+            rel = req_path.lstrip("/") or "index.html"
+            rel_parts = Path(rel).parts
+            if "\x00" in rel or "\\" in rel or ".." in rel_parts:
+                self._send_json(400, {"ok": False, "error_code": "INVALID_PATH", "message": "Invalid static path."})
+                return
+            if any(part.startswith(".") for part in rel_parts):
+                self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Asset not found: {rel}"})
                 return
 
-            rel = req_path.lstrip("/") or "index.html"
-            if "\x00" in rel or "\\" in rel or ".." in Path(rel).parts:
-                self._send_json(400, {"ok": False, "error_code": "INVALID_PATH", "message": "Invalid static path."})
+            dist = state.frontend_dist
+            if _has_user_symlink(dist):
+                self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "Symlink not allowed in frontend dist path."})
+                return
+
+            dist_index = dist / "index.html"
+            if not dist.is_dir() or (not dist_index.is_file() and not _has_user_symlink(dist_index)):
+                # Zero-build built-in fallback console when frontend/dist is not yet compiled
+                if rel == "index.html" or "." not in Path(rel).name:
+                    fb = DEFAULT_FALLBACK_HTML
+                    if fb.is_file() and not _has_user_symlink(fb):
+                        data = fb.read_bytes()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("X-Frame-Options", "DENY")
+                        self.send_header("X-KnowFlow-UI-Mode", "builtin-fallback")
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                    self._send_json(
+                        503,
+                        {
+                            "ok": False,
+                            "error_code": "FRONTEND_NOT_BUILT",
+                            "message": "Frontend dist not built and fallback console missing.",
+                        },
+                    )
+                    return
+                self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Asset not found: {rel}"})
                 return
 
             cand = dist / rel
@@ -750,13 +777,17 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
                     self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": f"Asset not found: {rel}"})
                     return
 
+            if _has_user_symlink(cand):
+                self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "Symlink not allowed in static asset path."})
+                return
+
             try:
                 cand.resolve().relative_to(dist.resolve())
             except ValueError:
                 self._send_json(403, {"ok": False, "error_code": "FORBIDDEN_PATH", "message": "Path escapes dist root."})
                 return
 
-            if not cand.is_file() or _has_user_symlink(cand):
+            if not cand.is_file():
                 self._send_json(404, {"ok": False, "error_code": "NOT_FOUND", "message": "index.html not found."})
                 return
 
@@ -765,7 +796,10 @@ def _make_handler(state: ConsoleState) -> type[BaseHTTPRequestHandler]:
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
+            if cand.suffix.lower() == ".html":
+                self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             self.wfile.write(data)
 

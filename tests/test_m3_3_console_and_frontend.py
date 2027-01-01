@@ -291,5 +291,74 @@ class TestM33ConsoleAndFrontend(unittest.TestCase):
             pass
 
 
+
+    def test_05_zero_build_fallback_console_and_npmrc_pinning(self) -> None:
+        # Verify frontend/.npmrc and exact version pinning exist
+        npmrc = FRONTEND_DIR / ".npmrc"
+        self.assertTrue(npmrc.is_file(), "Missing frontend/.npmrc")
+        self.assertIn("legacy-peer-deps=true", npmrc.read_text(encoding="utf-8"))
+        pkg = json.loads((FRONTEND_DIR / "package.json").read_text(encoding="utf-8"))
+        for ver in list(pkg["dependencies"].values()) + list(pkg["devDependencies"].values()):
+            self.assertFalse(ver.startswith("^") or ver.startswith("~"), f"Unpinned version: {ver}")
+
+        # Verify zero-build fallback HTML is served when frontend_dist does not exist
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            missing_dist = root / "dist_not_built"
+            server, _ = create_console_server(
+                host="127.0.0.1",
+                port=0,
+                jobs_root=root / "jobs",
+                refs_root=root / "refs",
+                examples_root=REPO_ROOT / "examples",
+                frontend_dist=missing_dist,
+            )
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                st, hdrs, raw = _http_request(base, "/")
+                self.assertEqual(st, 200)
+                self.assertEqual(hdrs.get("X-KnowFlow-UI-Mode"), "builtin-fallback")
+                self.assertIn(b"KnowFlow Studio", raw)
+                self.assertIn(b"/api/jobs", raw)
+
+                # Path traversal is still blocked with 400 even without dist/
+                st_trav, _, _ = _http_request(base, "/..%2F..%2Fetc%2Fpasswd")
+                self.assertEqual(st_trav, 400)
+
+                # Missing asset with extension returns 404 cleanly
+                st_404, _, _ = _http_request(base, "/assets/missing.js")
+                self.assertEqual(st_404, 404)
+
+                # Dotfile subpaths return 404 (never SPA fallback)
+                st_dot, _, _ = _http_request(base, "/.git/config")
+                self.assertEqual(st_dot, 404)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            dangling_dist = root / "dangling_dist"
+            dangling_dist.symlink_to(root / "nonexistent_target")
+            server, _ = create_console_server(
+                host="127.0.0.1",
+                port=0,
+                jobs_root=root / "jobs",
+                refs_root=root / "refs",
+                examples_root=REPO_ROOT / "examples",
+                frontend_dist=dangling_dist,
+            )
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            th = threading.Thread(target=server.serve_forever, daemon=True)
+            th.start()
+            try:
+                st_dang, _, _ = _http_request(base, "/")
+                self.assertEqual(st_dang, 403)
+            finally:
+                server.shutdown()
+                server.server_close()
+
 if __name__ == "__main__":
     unittest.main()
