@@ -31,6 +31,9 @@ uv run knowflow run --demo --job-dir ./jobs/demo_out
 ### Common Workflow Commands
 
 ```bash
+# Launch the local 4-step visual studio (zero-build, no npm required; open http://127.0.0.1:8765)
+knowflow ui
+
 # Run the full pipeline (dev mode)
 knowflow run --job-dir ./jobs/my_project
 
@@ -45,6 +48,15 @@ knowflow run --job-dir ./jobs/my_project --style-profile ./refs/style_profile
 # Invoke via thin Agent Skill JSON-in / JSON-out wrapper (macOS / Linux / Windows)
 python skills/knowflow/scripts/run_json.py --request '{"action":"run","args":{"demo":true,"job_dir":"./jobs/skill_demo"}}'
 ```
+
+## Local Visual Studio Console (`knowflow ui`)
+
+Run `knowflow ui` to start a pure-stdlib, loopback-only local studio at `http://127.0.0.1:8765` with a built-in zero-build 4-step UI (**no Node.js / npm required**; if you build the React/Vite app under `frontend/` via `npm install && npm run build`, the server automatically prioritizes `frontend/dist/`):
+
+1. **Step 1 — Drag & Drop Materials**: Create new projects and drag local reference videos, images, or notes directly into `jobs/<job_id>/assets/` with live thumbnails and preview.
+2. **Step 2 — Script & Storyboard Editor**: Edit `02_script.md` (with live character count & pacing estimate) and `03_storyboard.yaml` (toggle between visual beat cards and raw YAML), then save and generate in one click.
+3. **Step 3 — Cinema Preview & Single-Chapter Retake**: HTTP 206 Range video playback, 6-gate plain-language QA cards, and single-chapter retake; offline `--demo` mode now uses an upgraded Pillow + FFmpeg animated knowledge-card renderer.
+4. **Step 4 — Generated Asset Library**: Categorized browser for final MP4s, SRT/ASS subtitles, scripts/storyboards, chapter WAV audio, and reference assets with one-click preview and download.
 
 ## 3-Minute Explainer Showcase
 

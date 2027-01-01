@@ -31,6 +31,9 @@ uv run knowflow run --demo --job-dir ./jobs/demo_out
 ### 常用工作流命令
 
 ```bash
+# 一键启动本地可视化四步创作台（零构建、无需 npm，浏览器打开 http://127.0.0.1:8765）
+knowflow ui
+
 # 运行完整流水线（开发模式）
 knowflow run --job-dir ./jobs/my_project
 
@@ -45,6 +48,15 @@ knowflow run --job-dir ./jobs/my_project --style-profile ./refs/style_profile
 # 通过薄壳 Agent Skill 进行 JSON-in / JSON-out 调用（macOS / Linux / Windows 通用）
 python skills/knowflow/scripts/run_json.py --request '{"action":"run","args":{"demo":true,"job_dir":"./jobs/skill_demo"}}'
 ```
+
+## 本地可视化创作台（`knowflow ui`）
+
+执行 `knowflow ui` 即可在 `http://127.0.0.1:8765` 启动纯标准库、仅限本机回环访问的创作台（内置零构建完整前端，**无需安装 Node.js / npm**；如需二次开发前端，也可在 `frontend/` 中执行 `npm install && npm run build`，服务端将自动优先加载 `frontend/dist/`）：
+
+1. **① 拖入参考素材**：支持新建项目与拖拽上传本地视频、图片、文档至 `jobs/<job_id>/assets/`，实时缩略图预览与管理。
+2. **② 写口播稿与分镜**：在线编辑 `02_script.md`（实时统计字数与预计时长）和 `03_storyboard.yaml`（支持卡片预览 / YAML 源码切换），一键保存并触发全片生成。
+3. **③ 预览成片与局部重做**：内置 HTTP 206 Range 拖拽播放、6 项大白话质检卡片与单章 `retake` 局部重做；离线 `--demo` 模式已升级为 Pillow + FFmpeg 动态知识卡片渲染器（告别纯白占位帧）。
+4. **④ 已生成的素材库**：按成片视频、字幕、脚本/分镜、章节配音、参考素材自动分类，支持一键在线预览与下载。
 
 ## 3 分钟科普成片展示
 
