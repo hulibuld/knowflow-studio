@@ -681,5 +681,87 @@ class TestM17CliRetakeAndDemo(unittest.TestCase):
             self.assertEqual(json.loads((proj_r / "job.json").read_text(encoding="utf-8"))["max_cost_usd"], 0.5)
 
 
+    def test_13_round5_rollback_provider_errors_and_scale_inherit(self) -> None:
+        import os
+        from unittest import mock
+        from backend.cli.main import main as cli_main
+        from backend.providers.tts.base import TtsError
+
+        class _TtsErrorProvider(TtsProvider):
+            name = "tts_err_dev"
+
+            def synthesize_chapter(self, *args, **kwargs):
+                raise TtsError("TTS_API_KEY_MISSING", "Simulated missing API key")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Stage 4 TTS failure MUST NOT leave 02_script_compiled.json / 03_storyboard_compiled.json desynced
+            proj = Path(td) / "desync_check"
+            run_demo(proj, hardsub=False, scale=0.5)
+            sc_before = (proj / "02_script_compiled.json").read_text(encoding="utf-8")
+            sb_before = (proj / "03_storyboard_compiled.json").read_text(encoding="utf-8")
+            vm_before = (proj / "04_voice_manifest.json").read_text(encoding="utf-8")
+
+            sc_md = proj / "02_script.md"
+            sc_md.write_text(
+                sc_md.read_text(encoding="utf-8").replace("晴朗的白天天空", "万里晴空的白天天空"),
+                encoding="utf-8",
+            )
+            with self.assertRaises(PipelineError) as err_ctx:
+                retake_chapter(
+                    proj,
+                    chapter_id="ch01",
+                    aligner_provider="synthetic_dev",
+                    render_stack="stub_dev",
+                    encode_stub_mp4=True,
+                    hardsub=False,
+                    voice_provider_override=_TtsErrorProvider(),
+                )
+            self.assertEqual(err_ctx.exception.code, "TTS_API_KEY_MISSING")
+            self.assertEqual((proj / "02_script_compiled.json").read_text(encoding="utf-8"), sc_before)
+            self.assertEqual((proj / "03_storyboard_compiled.json").read_text(encoding="utf-8"), sb_before)
+            self.assertEqual((proj / "04_voice_manifest.json").read_text(encoding="utf-8"), vm_before)
+
+            # 2. CLI --json with missing FISH_API_KEY emits structured JSON error (no raw Traceback)
+            buf = io.StringIO()
+            env_without_fish = {k: v for k, v in os.environ.items() if k != "FISH_API_KEY"}
+            with mock.patch.dict(os.environ, env_without_fish, clear=True):
+                with mock.patch("sys.stdout", buf):
+                    rc = cli_main([
+                        "retake",
+                        "--chapter", "ch01",
+                        "--job-dir", str(proj),
+                        "--no-hardsub",
+                        "--json",
+                    ])
+            self.assertEqual(rc, 1)
+            err_json = json.loads(buf.getvalue())
+            self.assertFalse(err_json["ok"])
+            self.assertEqual(err_json["error_code"], "TTS_API_KEY_MISSING")
+
+            # 3. Default retake scale=None inherits existing scale=0.5 (960x540) and preserves untouched ch02.mp4
+            proj_sc = Path(td) / "scale_inherit"
+            run_demo(proj_sc, hardsub=False, scale=0.5)
+            ch02_mp4_before = sha256_file(proj_sc / "renders" / "ch02.mp4")
+            sb_p = proj_sc / "03_storyboard.yaml"
+            sb_p.write_text(
+                sb_p.read_text(encoding="utf-8").replace("瑞利散射核心机制", "瑞利散射尺度继承"),
+                encoding="utf-8",
+            )
+            res = retake_chapter(
+                proj_sc,
+                chapter_id="ch01",
+                aligner_provider="synthetic_dev",
+                render_stack="stub_dev",
+                encode_stub_mp4=True,
+                hardsub=False,
+                voice_provider_override=_FailIfCalledTtsProvider(),
+            )
+            self.assertTrue(res.qa_passed)
+            rm_after = json.loads((proj_sc / "06_render_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(rm_after["scale"], 0.5)
+            self.assertEqual(rm_after["width"], 960)
+            self.assertEqual(rm_after["height"], 540)
+            self.assertEqual(sha256_file(proj_sc / "renders" / "ch02.mp4"), ch02_mp4_before)
+
 if __name__ == "__main__":
     unittest.main()

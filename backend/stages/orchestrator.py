@@ -40,9 +40,10 @@ from backend.core.lock import JobLock, JobLockTimeoutError
 from backend.core.security import Scrubber
 from backend.core.storage import atomic_write_json, atomic_write_text, sha256_file
 from backend.core.telemetry import CostBudgetExceededError, CostGuard, TelemetryRecorder
-from backend.providers.asr.base import AsrAlignerProvider
-from backend.providers.tts.base import TtsProvider
-from backend.render.engine import RenderBackend
+from backend.providers.asr.base import AsrAlignerProvider, AsrError
+from backend.providers.tts.base import TtsError, TtsProvider
+from backend.qa.checks import QAProbeError
+from backend.render.engine import RenderBackend, RenderError, RenderLayoutError
 from backend.schemas.common import (
     ArtifactStatus,
     ChapterHashState,
@@ -68,6 +69,20 @@ from backend.stages.s6_edit_qa_export import (
     export_final_file,
 )
 from backend.stages.s6_render import RenderStageError, compile_render_file
+
+_WRAPPED_STAGE_ERRORS = (
+    ScriptCompileError,
+    StoryboardCompileError,
+    VoiceStageError,
+    TimelineStageError,
+    RenderStageError,
+    ExportStageError,
+    TtsError,
+    AsrError,
+    RenderError,
+    RenderLayoutError,
+    QAProbeError,
+)
 
 CHAPTER_ID_RE = re.compile(r"^ch\d{2,}$")
 BEAT_ID_RE = re.compile(r"^b\d{2,}$")
@@ -812,7 +827,7 @@ def run_demo(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
-    except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
+    except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
 
@@ -1096,7 +1111,7 @@ def run_pipeline(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
-    except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
+    except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
 
@@ -1115,7 +1130,7 @@ def retake_chapter(
     aligner_url: Optional[str] = None,
     render_stack: Literal["playwright-cdp", "stub_dev"] = "playwright-cdp",
     encode_stub_mp4: bool = True,
-    scale: float = 1.0,
+    scale: Optional[float] = None,
     fps: int = 30,
     hardsub: bool = True,
     bgm_path: Optional[Path | str] = None,
@@ -1165,22 +1180,22 @@ def retake_chapter(
             prev_sb: Optional[StoryboardCompiledArtifact] = None
             prev_voice: Optional[VoiceManifestArtifact] = None
             prev_render: Optional[RenderManifestArtifact] = None
+            prev_script_raw: Optional[str] = None
+            prev_sb_raw: Optional[str] = None
+            prev_voice_raw: Optional[str] = None
 
             if (proj_dir / "02_script_compiled.json").is_file():
                 _check_not_symlink(proj_dir / "02_script_compiled.json", label="02_script_compiled.json")
-                prev_script = ScriptCompiledArtifact.model_validate_json(
-                    (proj_dir / "02_script_compiled.json").read_text(encoding="utf-8")
-                )
+                prev_script_raw = (proj_dir / "02_script_compiled.json").read_text(encoding="utf-8")
+                prev_script = ScriptCompiledArtifact.model_validate_json(prev_script_raw)
             if (proj_dir / "03_storyboard_compiled.json").is_file():
                 _check_not_symlink(proj_dir / "03_storyboard_compiled.json", label="03_storyboard_compiled.json")
-                prev_sb = StoryboardCompiledArtifact.model_validate_json(
-                    (proj_dir / "03_storyboard_compiled.json").read_text(encoding="utf-8")
-                )
+                prev_sb_raw = (proj_dir / "03_storyboard_compiled.json").read_text(encoding="utf-8")
+                prev_sb = StoryboardCompiledArtifact.model_validate_json(prev_sb_raw)
             if (proj_dir / "04_voice_manifest.json").is_file():
                 _check_not_symlink(proj_dir / "04_voice_manifest.json", label="04_voice_manifest.json")
-                prev_voice = VoiceManifestArtifact.model_validate_json(
-                    (proj_dir / "04_voice_manifest.json").read_text(encoding="utf-8")
-                )
+                prev_voice_raw = (proj_dir / "04_voice_manifest.json").read_text(encoding="utf-8")
+                prev_voice = VoiceManifestArtifact.model_validate_json(prev_voice_raw)
             if (proj_dir / "06_render_manifest.json").is_file():
                 _check_not_symlink(proj_dir / "06_render_manifest.json", label="06_render_manifest.json")
                 prev_render = RenderManifestArtifact.model_validate_json(
@@ -1371,10 +1386,11 @@ def retake_chapter(
                 job_state.max_cost_usd = max_cost_usd
             _save_job_state(proj_dir, job_state)
 
-            try:
-                atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
-                atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
+            compiled_written = False
+            s4_committed = False
+            effective_scale = scale if scale is not None else (prev_render.scale if prev_render is not None else 1.0)
 
+            try:
                 dirty_stages: List[str] = []
                 executed_stages: List[str] = [StageName.S2_SCRIPT.value, StageName.S3_STORYBOARD.value]
                 skipped_stages: List[str] = []
@@ -1474,12 +1490,28 @@ def retake_chapter(
                             os.replace(tmp_wav_path, dest_wav_path)
                             try:
                                 atomic_write_json(proj_dir / "04_voice_manifest.json", voice_art.model_dump(mode="json"))
+                                atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
+                                atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
                             except Exception:
                                 if backup_wav_path is not None and backup_wav_path.is_file():
                                     os.replace(backup_wav_path, dest_wav_path)
                                 else:
                                     dest_wav_path.unlink(missing_ok=True)
+                                if prev_voice_raw is not None:
+                                    atomic_write_text(proj_dir / "04_voice_manifest.json", prev_voice_raw)
+                                else:
+                                    (proj_dir / "04_voice_manifest.json").unlink(missing_ok=True)
+                                if prev_script_raw is not None:
+                                    atomic_write_text(proj_dir / "02_script_compiled.json", prev_script_raw)
+                                else:
+                                    (proj_dir / "02_script_compiled.json").unlink(missing_ok=True)
+                                if prev_sb_raw is not None:
+                                    atomic_write_text(proj_dir / "03_storyboard_compiled.json", prev_sb_raw)
+                                else:
+                                    (proj_dir / "03_storyboard_compiled.json").unlink(missing_ok=True)
                                 raise
+                            compiled_written = True
+                            s4_committed = True
                         vcp = proj_dir / "audio" / ".voice_checkpoint.json"
                         if vcp.is_file() and not vcp.is_symlink():
                             try:
@@ -1490,6 +1522,9 @@ def retake_chapter(
                             except Exception:
                                 pass
                     else:
+                        atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
+                        atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
+                        compiled_written = True
                         voice_art = synthesize_voice_file(
                             proj_dir / "02_script_compiled.json",
                             provider_name=voice_provider,
@@ -1502,12 +1537,16 @@ def retake_chapter(
                             cost_guard=cost_guard,
                             telemetry=telemetry,
                         )
+                        s4_committed = True
                     executed_stages.append(StageName.S4_VOICE.value)
                     telemetry.record_stage_timing("s4_voice", int((time.monotonic() - t_s4) * 1000))
                     new_vc_by_id = {c.chapter_id: c for c in voice_art.chapters}
                     new_dur_ms = new_vc_by_id[ch_target].duration_ms
                     audio_dur_changed = (prev_audio_dur_ms is None) or (new_dur_ms != prev_audio_dur_ms)
                 else:
+                    atomic_write_json(proj_dir / "02_script_compiled.json", effective_script.model_dump(mode="json"))
+                    atomic_write_json(proj_dir / "03_storyboard_compiled.json", effective_sb.model_dump(mode="json"))
+                    compiled_written = True
                     skipped_stages.append(StageName.S4_VOICE.value)
 
                 # 5. Stage 5 Align: run if audio_hash changed, primitive_min_dur_ms changed, OR timeline missing/stale
@@ -1555,7 +1594,7 @@ def retake_chapter(
                         timeline_compiled_path=proj_dir / "05_timeline_compiled.json",
                         backend_name=render_stack,
                         encode_stub_mp4=encode_stub_mp4,
-                        scale=scale,
+                        scale=effective_scale,
                         ai_label_enabled=True,
                         prod=prod,
                         allow_degraded=allow_degraded,
@@ -1630,6 +1669,18 @@ def retake_chapter(
                     elapsed_s=time.monotonic() - t0,
                 )
             except Exception as exc:
+                if compiled_written and not s4_committed:
+                    try:
+                        if prev_script_raw is not None:
+                            atomic_write_text(proj_dir / "02_script_compiled.json", prev_script_raw)
+                        else:
+                            (proj_dir / "02_script_compiled.json").unlink(missing_ok=True)
+                        if prev_sb_raw is not None:
+                            atomic_write_text(proj_dir / "03_storyboard_compiled.json", prev_sb_raw)
+                        else:
+                            (proj_dir / "03_storyboard_compiled.json").unlink(missing_ok=True)
+                    except Exception:
+                        pass
                 job_state.status = JobStatus.FAILED
                 _save_job_state(proj_dir, job_state)
                 telemetry.record_exception("retake_chapter", exc)
@@ -1639,7 +1690,7 @@ def retake_chapter(
         raise PipelineError("PIPELINE_LOCK_FAILED", str(exc)) from exc
     except CostBudgetExceededError as exc:
         raise PipelineError("COST_BUDGET_EXCEEDED", str(exc)) from exc
-    except (ScriptCompileError, StoryboardCompileError, VoiceStageError, TimelineStageError, RenderStageError, ExportStageError) as exc:
+    except _WRAPPED_STAGE_ERRORS as exc:
         raise PipelineError(getattr(exc, "code", None) or getattr(exc, "error_code", exc.__class__.__name__), getattr(exc, "message", str(exc))) from exc
 
 
@@ -1805,7 +1856,7 @@ def add_retake_subparser(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--aligner-provider", choices=["qwen3_aligner", "synthetic_dev"], default="qwen3_aligner")
     p.add_argument("--aligner-url", type=str, default=None)
     p.add_argument("--render-stack", choices=["playwright-cdp", "stub_dev"], default="playwright-cdp")
-    p.add_argument("--scale", type=float, default=1.0)
+    p.add_argument("--scale", type=float, default=None, help="Render scale (defaults to existing 06_render_manifest.json scale, else 1.0)")
     p.add_argument("--fps", type=int, default=30)
     p.add_argument("--no-hardsub", action="store_true")
     p.add_argument("--bgm", type=str, default=None)
