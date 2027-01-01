@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -38,6 +38,7 @@ VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm"})
 _SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _ITEM_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _LANG_RE = re.compile(r"\A[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*\Z")
+_UNSET: Any = object()
 
 
 class RefManifestError(RuntimeError):
@@ -374,6 +375,7 @@ def scan_and_update_manifest(
                             "sha256": digest,
                             "size_bytes": size_bytes,
                             "status": "pending",
+                            "duration_ms": None,
                             "transcript_path": None,
                             "analysis_path": None,
                             "error_code": None,
@@ -458,9 +460,9 @@ def mark_item_status(
     item_id: str,
     *,
     status: ImportItemStatus,
-    transcript_path: Optional[str] = None,
-    analysis_path: Optional[str] = None,
-    duration_ms: Optional[int] = None,
+    transcript_path: Any = _UNSET,
+    analysis_path: Any = _UNSET,
+    duration_ms: Any = _UNSET,
     error_code: Optional[str] = None,
     error_message: Optional[str] = None,
     lock_timeout: float = 10.0,
@@ -487,15 +489,15 @@ def mark_item_status(
                         "error_code": error_code if status == "failed" else None,
                         "error_message": error_message if status == "failed" else None,
                     }
-                    if transcript_path is not None:
+                    if transcript_path is not _UNSET:
                         upd["transcript_path"] = transcript_path
-                    if analysis_path is not None:
+                    if analysis_path is not _UNSET:
                         upd["analysis_path"] = analysis_path
-                    if duration_ms is not None:
-                        if isinstance(duration_ms, bool) or not isinstance(duration_ms, int):
+                    if duration_ms is not _UNSET:
+                        if duration_ms is not None and (isinstance(duration_ms, bool) or not isinstance(duration_ms, int)):
                             raise RefManifestError(
                                 "REF_ITEM_UPDATE_INVALID",
-                                f"duration_ms must be a non-negative int (not bool/str), got {duration_ms!r}",
+                                f"duration_ms must be a non-negative int or None (not bool/str), got {duration_ms!r}",
                             )
                         upd["duration_ms"] = duration_ms
                     try:

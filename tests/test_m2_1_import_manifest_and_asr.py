@@ -434,5 +434,105 @@ class TestM21ImportManifestAndAsr(unittest.TestCase):
                     mark_item_status(scan_res.manifest_path, item_id, status="transcribed", duration_ms=bad_dur)  # type: ignore[arg-type]
                 self.assertEqual(d_err.exception.code, "REF_ITEM_UPDATE_INVALID")
 
+
+    def test_09_external_review_hardening_regression(self) -> None:
+        import sys
+        import types
+        from backend.providers.asr.transcribe import _parse_openai_transcription_payload, estimate_audio_duration_ms
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. [P1] Compressed audio duration: ffprobe first, 32kbps (4000 B/s) conservative fallback -> pre-call budget trips
+            fake_mp3 = Path(td) / "speech_32kbps_10min.mp3"
+            fake_mp3.write_bytes(b"\x00" * (2_400_000))  # 2.4 MB (~10 min at 32 kbps)
+            with mock.patch("backend.providers.asr.transcribe._probe_duration_ms_ffprobe", return_value=None):
+                est_ms = estimate_audio_duration_ms(fake_mp3)
+                self.assertEqual(est_ms, 600_000)  # 600s = 10 min conservative floor
+                guard = CostGuard(max_cost_usd=0.02)
+                called = {"n": 0}
+                prov = OpenAICompatAsrProvider(
+                    api_key="sk-test",
+                    base_url="https://api.example.com/v1",
+                    usd_per_min=0.006,
+                    transport=lambda req, t: (called.__setitem__("n", called["n"] + 1) or (200, {}, b"{}")),
+                )
+                with self.assertRaises(CostBudgetExceededError) as b_err:
+                    prov.transcribe(fake_mp3, cost_guard=guard)
+                self.assertEqual(b_err.exception.phase, "pre_call_estimate")
+                self.assertEqual(called["n"], 0)  # API call NEVER fired
+
+            # 2. [P1] All-blank segments still falls back to single full-span segment from top-level text
+            raw_blank_segs = json.dumps(
+                {
+                    "text": "这是一段有效的科普转写文本",
+                    "duration": 5.0,
+                    "segments": [{"start": 0.0, "end": 1.0, "text": "   "}],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8")
+            parsed = _parse_openai_transcription_payload(
+                raw_blank_segs,
+                fallback_dur_ms=5000,
+                fallback_lang="zh",
+                provider="openai_compat",
+                model="whisper-1",
+                cost_usd=0.0,
+            )
+            self.assertEqual(len(parsed.segments), 1)
+            self.assertEqual(parsed.segments[0].text, "这是一段有效的科普转写文本")
+            self.assertEqual(parsed.segments[0].end_ms, 5000)
+
+            # 3. [P2] Content change clears duration_ms; mark_item_status(analysis_path=None) explicitly clears pointer
+            src = Path(td) / "refs"
+            src.mkdir()
+            clip = src / "clip.wav"
+            _write_test_wav(clip, duration_s=3.0)
+            r1 = scan_and_update_manifest(src)
+            iid = r1.manifest.items[0].item_id
+            mark_item_status(
+                r1.manifest_path,
+                iid,
+                status="analyzed",
+                transcript_path="out/clip.json",
+                analysis_path="out/a.json",
+                duration_ms=3000,
+            )
+            # Explicit None clears analysis_path while omitted transcript_path stays intact
+            m_cleared = mark_item_status(r1.manifest_path, iid, status="pending", analysis_path=None)
+            self.assertIsNone(m_cleared.items[0].analysis_path)
+            self.assertEqual(m_cleared.items[0].transcript_path, "out/clip.json")
+            self.assertEqual(m_cleared.items[0].duration_ms, 3000)
+            # Replace clip.wav content -> duration_ms MUST reset to None
+            _write_test_wav(clip, duration_s=5.0)
+            r2 = scan_and_update_manifest(src)
+            self.assertEqual(r2.manifest.items[0].status, "pending")
+            self.assertIsNone(r2.manifest.items[0].duration_ms)
+            self.assertIsNone(r2.manifest.items[0].transcript_path)
+
+            # 4. [P2] Qwen3AsrLocalProvider caches loaded model across repeated transcribe() calls
+            load_calls = {"n": 0}
+
+            class _FakeModel:
+                def transcribe(self, path_str, language="zh"):
+                    return {"text": "缓存权重测试", "duration": 1.0, "segments": [{"start": 0.0, "end": 1.0, "text": "缓存权重测试"}]}
+
+            fake_mod = types.ModuleType("qwen_asr")
+            fake_mod.load_model = lambda m: (load_calls.__setitem__("n", load_calls["n"] + 1) or _FakeModel())  # type: ignore[attr-defined]
+            with mock.patch("backend.providers.asr.transcribe.is_qwen3_asr_installed", return_value=True):
+                with mock.patch.dict(sys.modules, {"qwen_asr": fake_mod}):
+                    q_prov = Qwen3AsrLocalProvider(model="Qwen/Qwen3-ASR-1.7B")
+                    for _ in range(3):
+                        q_res = q_prov.transcribe(clip)
+                        self.assertEqual(q_res.text, "缓存权重测试")
+            self.assertEqual(load_calls["n"], 1)
+
+            # 5. [Minor] doctor explicitly flags dev_stub / unknown KNOWFLOW_ASR_BACKEND
+            with mock.patch.dict(os.environ, {"KNOWFLOW_ASR_BACKEND": "typo_backend"}):
+                rep = run_hardware_probe(run_smoke_encode=False)
+                self.assertFalse(rep.asr_backend["ready"])
+                self.assertIn("ASR_UNKNOWN_BACKEND", rep.asr_backend["warning"] or "")
+                txt = format_doctor_report(rep)
+                self.assertIn("ready=NO", txt)
+                self.assertIn("ASR_UNKNOWN_BACKEND", txt)
+
 if __name__ == "__main__":
     unittest.main()

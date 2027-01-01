@@ -15,6 +15,8 @@ import json
 import math
 import mimetypes
 import os
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -96,8 +98,46 @@ class AsrTranscriptionProvider(Protocol):
         ...
 
 
+def _probe_duration_ms_ffprobe(audio_path: Path) -> Optional[int]:
+    """Query true container duration via ffprobe when available; return None on failure."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(audio_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            raw = (proc.stdout or "").strip()
+            if raw:
+                secs = float(raw)
+                if math.isfinite(secs) and 0.0 < secs <= 86400.0 * 365:
+                    return max(1, int(round(secs * 1000.0)))
+    except Exception:
+        return None
+    return None
+
+
 def estimate_audio_duration_ms(audio_path: Path) -> int:
-    """Best-effort audio duration estimate (exact for WAV; conservative bitrate fallback for compressed audio)."""
+    """Best-effort fail-safe audio duration estimate.
+
+    - WAV: exact header frame count.
+    - Non-WAV: `ffprobe` true container duration first; if unavailable or unreadable, falls back to
+      conservative low-bitrate speech floor (4000 B/s = 32 kbps) so CostGuard pre-call checks remain fail-safe.
+    """
     if audio_path.suffix.lower() == ".wav":
         try:
             with wave.open(str(audio_path), "rb") as wf:
@@ -107,10 +147,14 @@ def estimate_audio_duration_ms(audio_path: Path) -> int:
                     return max(0, int(round(n_frames * 1000.0 / sr)))
         except Exception:
             pass
-    # Conservative compressed audio fallback (~16 KB/s = 128 kbps)
+    else:
+        probed = _probe_duration_ms_ffprobe(audio_path)
+        if probed is not None:
+            return probed
+    # Conservative fail-safe speech bitrate fallback (4000 B/s = 32 kbps)
     try:
         size = audio_path.stat().st_size
-        return max(1000, int(round((size / 16000.0) * 1000.0)))
+        return max(1000, int(round((size / 4000.0) * 1000.0)))
     except OSError:
         return 1000
 
@@ -230,7 +274,7 @@ def _parse_openai_transcription_payload(
             dur_ms = max(dur_ms, *(s.end_ms for s in segments))
             if not text:
                 text = " ".join(s.text for s in segments)
-    elif text:
+    if not segments and text:
         segments.append(TranscriptSegment(start_ms=0, end_ms=max(1, dur_ms), text=text))
 
     return TranscriptResult(
@@ -468,6 +512,7 @@ class Qwen3AsrLocalProvider:
             raise ValueError(f"max_upload_mb must be finite and > 0, got {max_upload_mb!r}")
         self.max_upload_mb = min(float(max_upload_mb), HARD_MAX_UPLOAD_MB)
         self._runner = runner
+        self._loaded_model: Any = None
 
     def transcribe(
         self,
@@ -514,8 +559,9 @@ class Qwen3AsrLocalProvider:
             try:
                 import qwen_asr  # type: ignore[import-not-found]
 
-                model_obj = qwen_asr.load_model(self.model)
-                out = model_obj.transcribe(str(path), language=language)
+                if self._loaded_model is None:
+                    self._loaded_model = qwen_asr.load_model(self.model)
+                out = self._loaded_model.transcribe(str(path), language=language)
                 raw_bytes = json.dumps(out, ensure_ascii=False).encode("utf-8")
                 result = _parse_openai_transcription_payload(
                     raw_bytes,

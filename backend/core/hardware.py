@@ -347,6 +347,11 @@ def _probe_asr_backend(scrubber: Optional[Scrubber] = None) -> Dict[str, Any]:
     qwen3_installed = importlib.util.find_spec("qwen_asr") is not None
     aligner_url = os.environ.get("KNOWFLOW_ALIGNER_URL")
     ready = (selected == "openai_compat" and has_openai_key) or (selected == "qwen3_asr" and qwen3_installed)
+    asr_warning: Optional[str] = None
+    if selected == "dev_stub":
+        asr_warning = "DEV_STUB_ASR_SELECTED: dev_stub is strictly dev-only and forbidden in --prod."
+    elif selected not in ("openai_compat", "qwen3_asr"):
+        asr_warning = f"ASR_UNKNOWN_BACKEND: unsupported KNOWFLOW_ASR_BACKEND={selected!r} (expected openai_compat or qwen3_asr)."
     return {
         "default_backend": "openai_compat",
         "selected_backend": selected,
@@ -354,6 +359,7 @@ def _probe_asr_backend(scrubber: Optional[Scrubber] = None) -> Dict[str, Any]:
         "openai_compat_base_url": scrub.scrub_text(raw_base_url),
         "qwen3_asr_installed": qwen3_installed,
         "ready": ready,
+        "warning": asr_warning,
         "remote_aligner_url_configured": bool(aligner_url),
         "optional_local_qwen_asr_extra": "install via `pip install -e '.[asr]'` on GPU/Apple Silicon node",
     }
@@ -421,7 +427,7 @@ def format_doctor_report(report: HardwareProbeReport) -> str:
         f"VRAM Free : {report.vram_free_mb} MB ({report.vram_note})" if report.vram_free_mb is not None else f"VRAM Free : N/A ({report.vram_note})",
         f"FFmpeg    : {'OK' if ff.available else 'MISSING'} | libass={'OK' if ff.has_libass else 'MISSING'} | loudnorm={'OK' if ff.has_loudnorm else 'MISSING'} | 1s-smoke={'PASS' if ff.smoke_encode_passed else 'FAIL'}",
         f"Cache     : {c.cache_dir} | manifest={'OK' if c.manifest_present else 'MISSING'} | fonts={'OK' if c.fonts_ok else 'MISSING'} | cc0_audio={'OK' if c.audio_ok else 'MISSING'}",
-        f"ASR       : selected={report.asr_backend.get('selected_backend', report.asr_backend['default_backend'])} | openai_key={'SET' if report.asr_backend['openai_compat_configured'] else 'UNSET'} | qwen3_asr={'INSTALLED' if report.asr_backend.get('qwen3_asr_installed') else 'NOT_INSTALLED'}",
+        f"ASR       : selected={report.asr_backend.get('selected_backend', report.asr_backend['default_backend'])} | ready={'YES' if report.asr_backend.get('ready') else 'NO'} | openai_key={'SET' if report.asr_backend['openai_compat_configured'] else 'UNSET'} | qwen3_asr={'INSTALLED' if report.asr_backend.get('qwen3_asr_installed') else 'NOT_INSTALLED'}" + (f" | WARN: {report.asr_backend['warning']}" if report.asr_backend.get('warning') else ""),
         f"TTS Note  : {report.tts_notice}",
     ]
     if report.issues:
