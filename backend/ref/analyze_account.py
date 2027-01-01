@@ -41,7 +41,9 @@ _SRT_CUE_RE = re.compile(
 _VTT_SHORT_CUE_RE = re.compile(
     r"^\s*\d{1,2}:\d{2}[.,]\d{3}\s*-->\s*\d{1,2}:\d{2}[.,]\d{3}.*$"
 )
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_TAG_RE = re.compile(
+    r"</?[A-Za-z][A-Za-z0-9._-]*(?:\s+[^>]*)?>|<\d{1,2}:\d{2}:\d{2}[.,]\d{3}>|<\d{1,2}:\d{2}[.,]\d{3}>"
+)
 _FRONTMATTER_RE = re.compile(r"\A---\s*\r?\n.*?\r?\n---\s*(?:\r?\n|\Z)", re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"```.*?```", re.DOTALL)
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+", re.MULTILINE)

@@ -687,5 +687,116 @@ class TestM22AnalyzeAccountAndVideo(unittest.TestCase):
                 )
 
 
+
+    def test_09_external_review_fail_fast_orphan_html_and_sections_regression(self) -> None:
+        from unittest import mock
+
+        from backend.providers.asr.transcribe import AsrError, OpenAICompatAsrProvider, TranscriptResult
+        from backend.ref.analyze_account import parse_transcript_text
+        from backend.ref.analyze_video import analyze_video_file, build_video_structural_breakdown
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mp4 = base / "sample.mp4"
+            mp4.write_bytes(b"fake_mp4_payload")
+
+            ffmpeg_calls = 0
+
+            def _fake_run(cmd, **kwargs):
+                nonlocal ffmpeg_calls
+                ffmpeg_calls += 1
+                Path(cmd[-1]).write_bytes(b"RIFF" + b"\x00" * 100)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+
+            # 1a. [P1] prod=True + dev_stub + keep_audio=True fails BEFORE FFmpeg & leaves ZERO orphan files
+            out_prod = base / "out_prod_fail"
+            with mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+                "subprocess.run", side_effect=_fake_run
+            ):
+                with self.assertRaises(AsrError) as ctx1:
+                    analyze_video_file(
+                        mp4,
+                        output_dir=out_prod,
+                        asr_backend="dev_stub",
+                        prod=True,
+                        keep_audio=True,
+                    )
+            self.assertEqual(ctx1.exception.code, "DEV_ASR_FORBIDDEN_IN_PROD")
+            self.assertEqual(ffmpeg_calls, 0)
+            self.assertEqual(list(out_prod.iterdir()) if out_prod.exists() else [], [])
+
+            # 1b. [P1] Missing OpenAI API key + keep_audio=True fails BEFORE FFmpeg & leaves ZERO orphan files
+            out_key = base / "out_key_fail"
+            provider_no_key = OpenAICompatAsrProvider(api_key="", base_url="https://api.openai.com/v1")
+            with mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+                "subprocess.run", side_effect=_fake_run
+            ):
+                with self.assertRaises(AsrError) as ctx2:
+                    analyze_video_file(
+                        mp4,
+                        output_dir=out_key,
+                        asr_provider=provider_no_key,
+                        keep_audio=True,
+                    )
+            self.assertEqual(ctx2.exception.code, "ASR_API_KEY_MISSING")
+            self.assertEqual(ffmpeg_calls, 0)
+            self.assertEqual(list(out_key.iterdir()) if out_key.exists() else [], [])
+
+            # 1c. [P1] Upstream transcribe failure with keep_audio=True leaves ZERO orphan audio/lock in out_dir
+            class _FailingAsr:
+                dev_only = False
+                max_upload_mb = 25.0
+
+                def transcribe(self, *args, **kwargs):
+                    raise AsrError("ASR_UPSTREAM_500", "simulated upstream failure")
+
+            out_up = base / "out_upstream_fail"
+            with mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+                "subprocess.run", side_effect=_fake_run
+            ):
+                with self.assertRaises(AsrError) as ctx3:
+                    analyze_video_file(
+                        mp4,
+                        output_dir=out_up,
+                        asr_provider=_FailingAsr(),
+                        keep_audio=True,
+                    )
+            self.assertEqual(ctx3.exception.code, "ASR_UPSTREAM_500")
+            self.assertEqual(ffmpeg_calls, 1)
+            self.assertEqual(list(out_up.iterdir()) if out_up.exists() else [], [])
+
+            # 2. [P2] SRT/VTT preserves < ... > math/science inequalities while still stripping HTML & VTT tags
+            srt_math = (
+                "1\n00:00:00,000 --> 00:00:04,000\n"
+                "<i>当温度 < 0℃ 且湿度 > 80% 时，水就会结冰。</i>\n\n"
+                "2\n00:00:04,000 --> 00:00:08,000\n"
+                "<v.loud 旁白>当 <00:00:05.200>GDP 增速 < 3% 且 CPI > 2% 时。<c.yellow>注意看数据</c></v>\n"
+            )
+            parsed_math = parse_transcript_text(srt_math, suffix=".vtt")
+            self.assertIn("当温度 < 0℃ 且湿度 > 80% 时，水就会结冰。", parsed_math)
+            self.assertIn("当 GDP 增速 < 3% 且 CPI > 2% 时。注意看数据", parsed_math)
+            self.assertNotIn("<i>", parsed_math)
+            self.assertNotIn("<c.yellow>", parsed_math)
+            self.assertNotIn("<00:00:05.200>", parsed_math)
+
+            # 3. [P3] build_video_structural_breakdown synthesizes fallback hook section when segments=[] and text non-empty
+            bd = build_video_structural_breakdown(
+                TranscriptResult(
+                    provider="custom",
+                    model="m1",
+                    language="zh",
+                    duration_ms=12000,
+                    text="只有纯文本没有分段，但内容包含90%的核心结论。",
+                    segments=[],
+                ),
+                source_name="plain.wav",
+                media_kind="audio",
+            )
+            self.assertEqual(len(bd["sections"]), 1)
+            self.assertEqual(bd["sections"][0]["section_id"], "hook")
+            self.assertEqual(bd["sections"][0]["start_ms"], 0)
+            self.assertEqual(bd["sections"][0]["end_ms"], 12000)
+
+
 if __name__ == "__main__":
     unittest.main()

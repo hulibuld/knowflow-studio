@@ -26,9 +26,12 @@ from backend.core.storage import atomic_write_json, atomic_write_text
 from backend.core.telemetry import CostGuard, TelemetryRecorder
 from backend.providers.asr.transcribe import (
     DEFAULT_MAX_UPLOAD_MB,
+    AsrError,
     AsrTranscriptionProvider,
+    OpenAICompatAsrProvider,
     TranscriptResult,
     TranscriptSegment,
+    _validate_no_control_chars,
     create_asr_transcriber,
 )
 from backend.ref.analyze_account import (
@@ -192,6 +195,8 @@ def build_video_structural_breakdown(
     dur_ms = max(0, transcript.duration_ms)
     dur_s = dur_ms / 1000.0
     speaking_cps = round(total_chars / dur_s, 2) if dur_ms > 0 else 0.0
+    if not segs and full_text:
+        segs = [TranscriptSegment(start_ms=0, end_ms=max(1, dur_ms), text=full_text)]
 
     # Pause statistics across consecutive segments
     pauses_ms: List[int] = []
@@ -415,54 +420,38 @@ def analyze_video_file(
     provider = asr_provider or create_asr_transcriber(asr_backend)
     max_mb = float(getattr(provider, "max_upload_mb", DEFAULT_MAX_UPLOAD_MB))
 
+    # Fail-fast provider/prod/credential/language checks BEFORE any FFmpeg extraction or output writes
+    if language is not None:
+        _validate_no_control_chars(language, field_name="language", allow_empty=False)
+    if prod and getattr(provider, "dev_only", False):
+        raise AsrError(
+            "DEV_ASR_FORBIDDEN_IN_PROD",
+            "DevStubAsrProvider is strictly forbidden when --prod is enabled. "
+            "Set --asr-backend openai_compat or --asr-backend qwen3_asr.",
+        )
+    if isinstance(provider, OpenAICompatAsrProvider) and not provider.api_key and not provider.allow_local_http:
+        raise AsrError(
+            "ASR_API_KEY_MISSING",
+            "OpenAICompatAsrProvider requires an API key (OPENAI_API_KEY or KNOWFLOW_ASR_API_KEY) "
+            "for non-local endpoints.",
+        )
+    if kind == "video" and keep_audio:
+        try:
+            for cand_ext in (".wav", ".mp3", ".m4a"):
+                cand_audio = out_root / f"{src.stem}_extracted{cand_ext}"
+                _check_path_and_ancestors_not_symlink(cand_audio, label="extracted_audio")
+                if cand_audio.exists() and cand_audio.is_dir():
+                    raise RefAnalysisError(
+                        "REF_INVALID_OUTPUT_PATH",
+                        f"Cannot save extracted audio over existing directory: {cand_audio}",
+                    )
+        except RefManifestError as exc:
+            raise RefAnalysisError(exc.code, exc.message) from exc
+
     saved_audio_path: Optional[Path] = None
     with tempfile.TemporaryDirectory(prefix="knowflow_ref_audio_") as tmpdir:
         if kind == "video":
             audio_for_asr = extract_audio_track(src, Path(tmpdir), max_upload_mb=max_mb)
-            if keep_audio:
-                dest_audio = out_root / audio_for_asr.name
-                try:
-                    _check_path_and_ancestors_not_symlink(dest_audio, label="extracted_audio")
-                except RefManifestError as exc:
-                    raise RefAnalysisError(exc.code, exc.message) from exc
-                if dest_audio.exists() and dest_audio.is_dir():
-                    raise RefAnalysisError(
-                        "REF_INVALID_OUTPUT_PATH",
-                        f"Cannot save extracted audio over existing directory: {dest_audio}",
-                    )
-                lock_path = out_root / ".knowflow_ref.lock"
-                try:
-                    _check_path_and_ancestors_not_symlink(lock_path, label=".knowflow_ref.lock")
-                except RefManifestError as exc:
-                    raise RefAnalysisError(exc.code, exc.message) from exc
-                audio_lock = JobLock(lock_path, timeout=lock_timeout)
-                try:
-                    with audio_lock:
-                        _check_path_and_ancestors_not_symlink(dest_audio, label="extracted_audio")
-                        tmp_copy: Optional[Path] = None
-                        try:
-                            with tempfile.NamedTemporaryFile(
-                                dir=str(out_root),
-                                prefix=f".{dest_audio.name}.",
-                                suffix=".tmp",
-                                delete=False,
-                            ) as tf:
-                                tmp_copy = Path(tf.name)
-                                with audio_for_asr.open("rb") as src_f:
-                                    shutil.copyfileobj(src_f, tf)
-                            tmp_copy.replace(dest_audio)
-                            tmp_copy = None
-                        finally:
-                            if tmp_copy is not None:
-                                try:
-                                    tmp_copy.unlink(missing_ok=True)
-                                except OSError:
-                                    pass
-                except RefManifestError as exc:
-                    raise RefAnalysisError(exc.code, exc.message) from exc
-                except JobLockTimeoutError as exc:
-                    raise RefAnalysisError("REF_LOCK_TIMEOUT", str(exc)) from exc
-                saved_audio_path = dest_audio
         else:
             audio_for_asr = src
 
@@ -474,51 +463,79 @@ def analyze_video_file(
             telemetry=telemetry,
         )
 
-    analysis = build_video_structural_breakdown(
-        transcript,
-        source_name=src.name,
-        media_kind=kind,
-    )
+        analysis = build_video_structural_breakdown(
+            transcript,
+            source_name=src.name,
+            media_kind=kind,
+        )
 
-    transcript_payload: Dict[str, Any] = {
-        "schema_version": "1.0",
-        "generated_at": _utc_now_iso(),
-        "source_file": src.name,
-        "provider": transcript.provider,
-        "model": transcript.model,
-        "language": transcript.language,
-        "duration_ms": transcript.duration_ms,
-        "cost_usd": float(transcript.cost_usd),
-        "text": transcript.text,
-        "segments": [
-            {"start_ms": s.start_ms, "end_ms": s.end_ms, "text": s.text}
-            for s in transcript.segments
-        ],
-        "warnings": list(transcript.warnings),
-    }
-    srt_text = render_transcript_srt(transcript.segments)
+        transcript_payload: Dict[str, Any] = {
+            "schema_version": "1.0",
+            "generated_at": _utc_now_iso(),
+            "source_file": src.name,
+            "provider": transcript.provider,
+            "model": transcript.model,
+            "language": transcript.language,
+            "duration_ms": transcript.duration_ms,
+            "cost_usd": float(transcript.cost_usd),
+            "text": transcript.text,
+            "segments": [
+                {"start_ms": s.start_ms, "end_ms": s.end_ms, "text": s.text}
+                for s in transcript.segments
+            ],
+            "warnings": list(transcript.warnings),
+        }
+        srt_text = render_transcript_srt(transcript.segments)
 
-    try:
-        _check_path_and_ancestors_not_symlink(lock_path, label=".knowflow_ref.lock")
-    except RefManifestError as exc:
-        raise RefAnalysisError(exc.code, exc.message) from exc
-    lock = JobLock(lock_path, timeout=lock_timeout)
-    try:
-        with lock:
-            for out_p in (t_json_path, t_srt_path, a_json_path):
-                _check_path_and_ancestors_not_symlink(out_p, label=out_p.name)
-                if out_p.exists() and out_p.is_dir():
-                    raise RefAnalysisError(
-                        "REF_INVALID_OUTPUT_PATH",
-                        f"Cannot overwrite existing directory as output file: {out_p}",
-                    )
-            atomic_write_json(t_json_path, transcript_payload)
-            atomic_write_text(t_srt_path, srt_text)
-            atomic_write_json(a_json_path, analysis)
-    except RefManifestError as exc:
-        raise RefAnalysisError(exc.code, exc.message) from exc
-    except JobLockTimeoutError as exc:
-        raise RefAnalysisError("REF_LOCK_TIMEOUT", str(exc)) from exc
+        try:
+            _check_path_and_ancestors_not_symlink(lock_path, label=".knowflow_ref.lock")
+        except RefManifestError as exc:
+            raise RefAnalysisError(exc.code, exc.message) from exc
+        lock = JobLock(lock_path, timeout=lock_timeout)
+        try:
+            with lock:
+                for out_p in (t_json_path, t_srt_path, a_json_path):
+                    _check_path_and_ancestors_not_symlink(out_p, label=out_p.name)
+                    if out_p.exists() and out_p.is_dir():
+                        raise RefAnalysisError(
+                            "REF_INVALID_OUTPUT_PATH",
+                            f"Cannot overwrite existing directory as output file: {out_p}",
+                        )
+                if kind == "video" and keep_audio:
+                    dest_audio = out_root / audio_for_asr.name
+                    _check_path_and_ancestors_not_symlink(dest_audio, label="extracted_audio")
+                    if dest_audio.exists() and dest_audio.is_dir():
+                        raise RefAnalysisError(
+                            "REF_INVALID_OUTPUT_PATH",
+                            f"Cannot save extracted audio over existing directory: {dest_audio}",
+                        )
+                    tmp_copy: Optional[Path] = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            dir=str(out_root),
+                            prefix=f".{dest_audio.name}.",
+                            suffix=".tmp",
+                            delete=False,
+                        ) as tf:
+                            tmp_copy = Path(tf.name)
+                            with audio_for_asr.open("rb") as src_f:
+                                shutil.copyfileobj(src_f, tf)
+                        tmp_copy.replace(dest_audio)
+                        tmp_copy = None
+                    finally:
+                        if tmp_copy is not None:
+                            try:
+                                tmp_copy.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                    saved_audio_path = dest_audio
+                atomic_write_json(t_json_path, transcript_payload)
+                atomic_write_text(t_srt_path, srt_text)
+                atomic_write_json(a_json_path, analysis)
+        except RefManifestError as exc:
+            raise RefAnalysisError(exc.code, exc.message) from exc
+        except JobLockTimeoutError as exc:
+            raise RefAnalysisError("REF_LOCK_TIMEOUT", str(exc)) from exc
 
     manifest_updated = False
     warnings = list(transcript.warnings)
