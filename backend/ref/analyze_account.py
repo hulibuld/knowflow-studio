@@ -36,7 +36,7 @@ MAX_ACCOUNT_TRANSCRIPTS = 50
 MAX_TRANSCRIPT_FILE_BYTES = 2 * 1024 * 1024  # 2 MiB per transcript file
 
 _SRT_CUE_RE = re.compile(
-    r"^\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}.*$"
+    r"^\s*\d+:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d+:\d{2}:\d{2}[,.]\d{3}.*$"
 )
 _VTT_SHORT_CUE_RE = re.compile(
     r"^\s*\d{1,2}:\d{2}[.,]\d{3}\s*-->\s*\d{1,2}:\d{2}[.,]\d{3}.*$"
@@ -584,7 +584,10 @@ def analyze_account_transcripts(
     lock = JobLock(lock_path, timeout=lock_timeout)
     try:
         with lock:
+            _check_path_and_ancestors_not_symlink(out_file, label="writing_style.yaml")
             atomic_write_text(out_file, yaml_text)
+    except RefManifestError as exc:
+        raise RefAnalysisError(exc.code, exc.message) from exc
     except JobLockTimeoutError as exc:
         raise RefAnalysisError("REF_LOCK_TIMEOUT", str(exc)) from exc
 

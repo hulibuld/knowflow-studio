@@ -540,5 +540,152 @@ class TestM22AnalyzeAccountAndVideo(unittest.TestCase):
             self.assertFalse(seen_cmds[0][i_idx + 1].startswith("-"))
 
 
+
+    def test_08_external_review_fail_fast_and_yaml_quotes_regression(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from backend.cli.main import main as cli_main
+        from backend.providers.asr.transcribe import TranscriptResult, TranscriptSegment
+        from backend.ref.analyze_account import (
+            RefAnalysisError,
+            analyze_account_transcripts,
+            parse_transcript_text,
+        )
+        from backend.ref.analyze_video import (
+            analyze_video_file,
+            build_video_structural_breakdown,
+            render_transcript_srt,
+        )
+        from backend.ref.manifest import RefManifestError, scan_and_update_manifest
+        from backend.stages.s2_script_compiler import resolve_script_style_config
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            wav = base / "sample.wav"
+            wav.write_bytes(b"RIFF" + b"\x00" * 100)
+
+            asr_calls = 0
+
+            class _CountingAsr:
+                max_upload_mb = 25.0
+
+                def transcribe(self, *args, **kwargs):
+                    nonlocal asr_calls
+                    asr_calls += 1
+                    return TranscriptResult(
+                        provider="counting_stub",
+                        model="stub",
+                        language="zh",
+                        duration_ms=2000,
+                        text="测试",
+                        segments=[TranscriptSegment(start_ms=0, end_ms=2000, text="测试")],
+                    )
+
+            # 1. [P1] Non-existent manifest fails BEFORE calling ASR (asr_calls == 0)
+            with self.assertRaises(RefManifestError) as ctx1:
+                analyze_video_file(
+                    wav,
+                    output_dir=base / "out_missing_manifest",
+                    asr_provider=_CountingAsr(),
+                    manifest_path=base / "does_not_exist.json",
+                )
+            self.assertEqual(ctx1.exception.code, "REF_MANIFEST_NOT_FOUND")
+            self.assertEqual(asr_calls, 0)
+
+            # 2. [P1] Valid manifest + nonexistent item_id fails BEFORE calling ASR (asr_calls == 0)
+            scan_dir = base / "materials"
+            scan_dir.mkdir()
+            (scan_dir / "clip.wav").write_bytes(b"RIFF" + b"\x00" * 100)
+            manifest_res = scan_and_update_manifest(scan_dir)
+            with self.assertRaises(RefManifestError) as ctx2:
+                analyze_video_file(
+                    scan_dir / "clip.wav",
+                    output_dir=base / "out_bad_item",
+                    asr_provider=_CountingAsr(),
+                    manifest_path=manifest_res.manifest_path,
+                    item_id="item_nonexistent_999",
+                )
+            self.assertEqual(ctx2.exception.code, "REF_ITEM_NOT_FOUND")
+            self.assertEqual(asr_calls, 0)
+
+            # 3. [P2] Pre-existing directory colliding with transcript.json fails BEFORE ASR & emits structured CLI JSON
+            out_dir_col = base / "out_dir_collision"
+            (out_dir_col / "transcript.json").mkdir(parents=True)
+            with self.assertRaises(RefAnalysisError) as ctx3:
+                analyze_video_file(
+                    wav,
+                    output_dir=out_dir_col,
+                    asr_provider=_CountingAsr(),
+                )
+            self.assertEqual(ctx3.exception.code, "REF_INVALID_OUTPUT_PATH")
+            self.assertEqual(asr_calls, 0)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "ref",
+                        "analyze-video",
+                        str(wav),
+                        "--output-dir",
+                        str(out_dir_col),
+                        "--asr-backend",
+                        "dev_stub",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc, 1)
+            payload = json.loads(buf.getvalue())
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["error_code"], "REF_INVALID_OUTPUT_PATH")
+
+            # 4. [P2] Target output symlink rejected before ASR
+            out_sym = base / "out_sym"
+            out_sym.mkdir()
+            victim = base / "victim.json"
+            victim.write_text("{}", encoding="utf-8")
+            (out_sym / "video_analysis.json").symlink_to(victim)
+            with self.assertRaises(RefAnalysisError) as ctx4:
+                analyze_video_file(wav, output_dir=out_sym, asr_provider=_CountingAsr())
+            self.assertEqual(ctx4.exception.code, "REF_SYMLINK_FORBIDDEN")
+            self.assertEqual(asr_calls, 0)
+
+            # 5. [P2] Numeric directory name ("12345") survives Stage-2 stdlib YAML fallback as str
+            num_dir = base / "12345"
+            num_dir.mkdir()
+            (num_dir / "ep1.txt").write_text("为什么90%的人都误解了这个规律？其实背后有三个核心原因。", encoding="utf-8")
+            prof_dir = base / "prof_12345"
+            analyze_account_transcripts(num_dir, output_dir=prof_dir)
+            with mock.patch.dict("sys.modules", {"yaml": None}):
+                resolved = resolve_script_style_config(profile_dir=prof_dir)
+            self.assertEqual(resolved.profile_name, "12345")
+            self.assertIsInstance(resolved.profile_name, str)
+            self.assertEqual(list(resolved.warnings), [])
+
+            # 6. Round-3 P2 cleanups: >=100h SRT, duck-typed negative SRT clamp, bool duration_ms rejection
+            self.assertEqual(
+                parse_transcript_text("1\n100:00:01,000 --> 100:00:03,000\n超长视频内容\n", suffix=".srt"),
+                "超长视频内容",
+            )
+            srt_neg = render_transcript_srt([SimpleNamespace(start_ms=-5000, end_ms=-1000, text="负时间戳")])
+            self.assertIn("00:00:00,000 --> 00:00:00,001", srt_neg)
+            with self.assertRaises(TypeError):
+                build_video_structural_breakdown(
+                    TranscriptResult(
+                        provider="stub",
+                        model="stub",
+                        language="zh",
+                        duration_ms=True,  # type: ignore[arg-type]
+                        text="测试",
+                        segments=[],
+                    ),
+                    source_name="x.wav",
+                    media_kind="audio",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

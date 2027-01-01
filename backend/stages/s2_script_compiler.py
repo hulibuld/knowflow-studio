@@ -148,22 +148,32 @@ def _parse_flat_yaml_mapping(text: str, *, source_name: str = "<yaml>") -> Dict[
                 continue
             k, v = line.split(":", 1)
             k = k.strip()
-            v = v.strip().strip('"').strip("'")
-            if not v:
+            raw_v = v.strip()
+            if not raw_v:
                 continue
-            low = v.lower()
+            if len(raw_v) >= 2 and raw_v[0] == '"' and raw_v[-1] == '"':
+                try:
+                    parsed_str = json.loads(raw_v)
+                    out[k] = parsed_str if isinstance(parsed_str, str) else raw_v[1:-1]
+                except Exception:
+                    out[k] = raw_v[1:-1]
+                continue
+            if len(raw_v) >= 2 and raw_v[0] == "'" and raw_v[-1] == "'":
+                out[k] = raw_v[1:-1].replace("''", "'")
+                continue
+            low = raw_v.lower()
             if low == "true":
                 out[k] = True
             elif low == "false":
                 out[k] = False
             else:
                 try:
-                    out[k] = int(v)
+                    out[k] = int(raw_v)
                 except ValueError:
                     try:
-                        out[k] = float(v)
+                        out[k] = float(raw_v)
                     except ValueError:
-                        out[k] = v
+                        out[k] = raw_v
         return out
 
 

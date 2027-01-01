@@ -110,6 +110,8 @@ def _cmd_ref_analyze_account(args: argparse.Namespace) -> int:
         return _emit_error(exc.code, exc.message, as_json=bool(args.json))
     except CostBudgetExceededError as exc:
         return _emit_error(getattr(exc, "code", "COST_BUDGET_EXCEEDED"), str(exc), as_json=bool(args.json))
+    except ValueError as exc:
+        return _emit_error("REF_INVALID_ARGUMENT", str(exc), as_json=bool(args.json))
 
     ws = res.writing_style
     payload: Dict[str, Any] = {

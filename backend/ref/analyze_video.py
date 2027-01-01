@@ -76,8 +76,10 @@ def render_transcript_srt(segments: List[TranscriptSegment]) -> str:
         if not clean_text:
             continue
         cue_idx += 1
-        start_ts = format_srt_timestamp(seg.start_ms)
-        end_ts = format_srt_timestamp(max(seg.start_ms + 1, seg.end_ms))
+        s_ms = max(0, seg.start_ms)
+        e_ms = max(s_ms + 1, seg.end_ms)
+        start_ts = format_srt_timestamp(s_ms)
+        end_ts = format_srt_timestamp(e_ms)
         blocks.append(f"{cue_idx}\n{start_ts} --> {end_ts}\n{clean_text}\n")
     return "\n".join(blocks)
 
@@ -185,7 +187,9 @@ def build_video_structural_breakdown(
     segs = sorted(transcript.segments, key=lambda s: (s.start_ms, s.end_ms))
     full_text = transcript.text.strip() or " ".join(s.text for s in segs).strip()
     total_chars = _effective_char_count(full_text)
-    dur_ms = max(0, int(transcript.duration_ms))
+    if isinstance(transcript.duration_ms, bool) or not isinstance(transcript.duration_ms, int):
+        raise TypeError(f'duration_ms must be int (not bool), got {type(transcript.duration_ms).__name__}')
+    dur_ms = max(0, transcript.duration_ms)
     dur_s = dur_ms / 1000.0
     speaking_cps = round(total_chars / dur_s, 2) if dur_ms > 0 else 0.0
 
@@ -378,6 +382,32 @@ def analyze_video_file(
     except OSError as exc:
         raise RefAnalysisError("REF_OUTPUT_IO_ERROR", f"Cannot prepare output_dir {out_root}: {exc}") from exc
 
+    t_json_path = out_root / "transcript.json"
+    t_srt_path = out_root / "transcript.srt"
+    a_json_path = out_root / "video_analysis.json"
+    lock_path = out_root / ".knowflow_ref.lock"
+    try:
+        _check_path_and_ancestors_not_symlink(lock_path, label=".knowflow_ref.lock")
+        for out_p in (t_json_path, t_srt_path, a_json_path):
+            _check_path_and_ancestors_not_symlink(out_p, label=out_p.name)
+            if out_p.exists() and out_p.is_dir():
+                raise RefAnalysisError(
+                    "REF_INVALID_OUTPUT_PATH",
+                    f"Cannot overwrite existing directory as output file: {out_p}",
+                )
+    except RefManifestError as exc:
+        raise RefAnalysisError(exc.code, exc.message) from exc
+
+    # Fail-fast manifest & explicit item_id validation BEFORE any FFmpeg/paid ASR work
+    if manifest_path is not None:
+        mp_pre = Path(manifest_path)
+        pre_manifest = load_import_manifest(mp_pre)
+        if item_id is not None and not any(it.item_id == item_id for it in pre_manifest.items):
+            raise RefManifestError(
+                "REF_ITEM_NOT_FOUND",
+                f"Item ID {item_id!r} not found in manifest {mp_pre}",
+            )
+
     guard = cost_guard
     if guard is None and max_cost_usd is not None:
         guard = CostGuard(max_cost_usd=max_cost_usd)
@@ -468,11 +498,6 @@ def analyze_video_file(
     }
     srt_text = render_transcript_srt(transcript.segments)
 
-    t_json_path = out_root / "transcript.json"
-    t_srt_path = out_root / "transcript.srt"
-    a_json_path = out_root / "video_analysis.json"
-
-    lock_path = out_root / ".knowflow_ref.lock"
     try:
         _check_path_and_ancestors_not_symlink(lock_path, label=".knowflow_ref.lock")
     except RefManifestError as exc:
@@ -480,9 +505,18 @@ def analyze_video_file(
     lock = JobLock(lock_path, timeout=lock_timeout)
     try:
         with lock:
+            for out_p in (t_json_path, t_srt_path, a_json_path):
+                _check_path_and_ancestors_not_symlink(out_p, label=out_p.name)
+                if out_p.exists() and out_p.is_dir():
+                    raise RefAnalysisError(
+                        "REF_INVALID_OUTPUT_PATH",
+                        f"Cannot overwrite existing directory as output file: {out_p}",
+                    )
             atomic_write_json(t_json_path, transcript_payload)
             atomic_write_text(t_srt_path, srt_text)
             atomic_write_json(a_json_path, analysis)
+    except RefManifestError as exc:
+        raise RefAnalysisError(exc.code, exc.message) from exc
     except JobLockTimeoutError as exc:
         raise RefAnalysisError("REF_LOCK_TIMEOUT", str(exc)) from exc
 
