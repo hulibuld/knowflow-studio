@@ -19,3 +19,7 @@ spikes/**/output/*.wav
 spikes/**/output/*.srt
 spikes/**/output/*.json
 jobs/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

@@ -8,6 +8,7 @@ import sys
 from typing import Optional, Sequence
 
 from backend import __version__
+from backend.cli.console_server import add_ui_subparser
 from backend.cli.setup import add_setup_subparser
 from backend.core.asset_pack import add_assets_subparser
 from backend.core.hardware import format_doctor_report, report_to_dict, run_hardware_probe
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_align_subparser(subparsers)
     add_render_subparser(subparsers)
     add_export_subparser(subparsers)
+    add_ui_subparser(subparsers)
 
     p_doc = subparsers.add_parser("doctor", help="Run HardwareProbe v2 & FFmpeg/cache diagnostics")
     p_doc.add_argument("--cache-dir", type=str, default=None, help="Override cache dir")
