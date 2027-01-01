@@ -40,6 +40,8 @@ DEFAULT_ASR_MODEL = "whisper-1"
 DEFAULT_ASR_USD_PER_MIN = 0.006
 DEFAULT_MAX_UPLOAD_MB = 25.0
 HARD_MAX_UPLOAD_MB = 50.0
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+MAX_ERROR_RESPONSE_BYTES = 65536
 
 AsrTransportResponse = Union[Tuple[int, bytes], Tuple[int, Mapping[str, str], bytes]]
 
@@ -134,29 +136,44 @@ def _probe_duration_ms_ffprobe(audio_path: Path) -> Optional[int]:
 def estimate_audio_duration_ms(audio_path: Path) -> int:
     """Best-effort fail-safe audio duration estimate.
 
-    - WAV: exact header frame count.
-    - Non-WAV: `ffprobe` true container duration first; if unavailable or unreadable, falls back to
-      conservative low-bitrate speech floor (4000 B/s = 32 kbps) so CostGuard pre-call checks remain fail-safe.
+    - WAV: exact header frame count when readable and non-empty; on corrupt/misnamed `.wav`, falls
+      through to `ffprobe`.
+    - Non-WAV (or failed WAV header): `ffprobe` true container duration first; if unavailable or
+      unreadable, falls back to an ultra-low-bitrate speech floor (1000 B/s = 8 kbps) so
+      `CostGuard.check_pre_call` stays fail-safe even for 8-16 kbps voice recordings.
     """
     if audio_path.suffix.lower() == ".wav":
         try:
             with wave.open(str(audio_path), "rb") as wf:
                 sr = wf.getframerate()
                 n_frames = wf.getnframes()
-                if sr > 0 and n_frames >= 0:
-                    return max(0, int(round(n_frames * 1000.0 / sr)))
+                if sr > 0 and n_frames > 0:
+                    return max(1, int(round(n_frames * 1000.0 / sr)))
         except Exception:
             pass
-    else:
-        probed = _probe_duration_ms_ffprobe(audio_path)
-        if probed is not None:
-            return probed
-    # Conservative fail-safe speech bitrate fallback (4000 B/s = 32 kbps)
+    probed = _probe_duration_ms_ffprobe(audio_path)
+    if probed is not None:
+        return probed
+    # Conservative fail-safe ultra-low-bitrate speech fallback (1000 B/s = 8 kbps)
     try:
         size = audio_path.stat().st_size
-        return max(1000, int(round((size / 4000.0) * 1000.0)))
+        return max(1000, int(round((size / 1000.0) * 1000.0)))
     except OSError:
         return 1000
+
+
+def _validate_no_control_chars(value: str, *, field_name: str, allow_empty: bool = False) -> str:
+    if not isinstance(value, str):
+        raise AsrError("ASR_INVALID_ARGUMENT", f"ASR {field_name} must be a string.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise AsrError(
+            "ASR_INVALID_ARGUMENT",
+            f"ASR {field_name} must not contain control characters (CR/LF/NUL).",
+        )
+    cleaned = value.strip()
+    if not allow_empty and not cleaned:
+        raise AsrError("ASR_INVALID_ARGUMENT", f"ASR {field_name} must be non-empty.")
+    return cleaned
 
 
 def _validate_audio_file(audio_path: Path, *, max_upload_mb: float) -> Tuple[Path, int]:
@@ -187,16 +204,33 @@ def _build_multipart_body(
     boundary = f"----KnowFlowAsrBoundary{uuid.uuid4().hex}"
     chunks: List[bytes] = []
     for k, v in fields.items():
+        safe_k = str(k).replace('"', "_").replace("\\", "_").replace(";", "_").replace("\r", "_").replace("\n", "_")
+        safe_v = str(v).replace("\r", " ").replace("\n", " ")
         chunks.append(f"--{boundary}\r\n".encode("utf-8"))
-        chunks.append(f'Content-Disposition: form-data; name="{k}"\r\n\r\n'.encode("utf-8"))
-        chunks.append(f"{v}\r\n".encode("utf-8"))
+        chunks.append(f'Content-Disposition: form-data; name="{safe_k}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(f"{safe_v}\r\n".encode("utf-8"))
 
-    safe_name = filename.replace('"', "_").replace("\r", "_").replace("\n", "_")
+    safe_name = (
+        filename.replace('"', "_")
+        .replace("\\", "_")
+        .replace(";", "_")
+        .replace("\r", "_")
+        .replace("\n", "_")
+    )
+    safe_file_field = (
+        str(file_field)
+        .replace('"', "_")
+        .replace("\\", "_")
+        .replace(";", "_")
+        .replace("\r", "_")
+        .replace("\n", "_")
+    )
+    safe_content_type = str(content_type).replace("\r", "").replace("\n", "").strip() or "application/octet-stream"
     chunks.append(f"--{boundary}\r\n".encode("utf-8"))
     chunks.append(
-        f'Content-Disposition: form-data; name="{file_field}"; filename="{safe_name}"\r\n'.encode("utf-8")
+        f'Content-Disposition: form-data; name="{safe_file_field}"; filename="{safe_name}"\r\n'.encode("utf-8")
     )
-    chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+    chunks.append(f"Content-Type: {safe_content_type}\r\n\r\n".encode("utf-8"))
     chunks.append(file_bytes)
     chunks.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
     return f"multipart/form-data; boundary={boundary}", b"".join(chunks)
@@ -325,7 +359,8 @@ class OpenAICompatAsrProvider:
             raise AsrError("ASR_INVALID_ENDPOINT", "ASR base_url must not contain query parameters or fragments.")
         self.base_url = validate_asr_endpoint_url(raw_base, allow_local_http=allow_local_http, resolve_dns=False)
         self.allow_local_http = bool(allow_local_http)
-        self.model = (model or os.environ.get("KNOWFLOW_ASR_MODEL") or DEFAULT_ASR_MODEL).strip()
+        raw_model = model if model is not None else (os.environ.get("KNOWFLOW_ASR_MODEL") or DEFAULT_ASR_MODEL)
+        self.model = _validate_no_control_chars(raw_model, field_name="model")
         if isinstance(usd_per_min, bool) or not math.isfinite(float(usd_per_min)) or float(usd_per_min) < 0.0:
             raise ValueError(f"usd_per_min must be finite and >= 0, got {usd_per_min!r}")
         self.usd_per_min = float(usd_per_min)
@@ -348,10 +383,16 @@ class OpenAICompatAsrProvider:
         try:
             with opener.open(req, timeout=timeout_s) as resp:
                 hdrs = {k.lower(): v for k, v in resp.headers.items()} if resp.headers else {}
-                return int(getattr(resp, "status", 200)), hdrs, resp.read()
+                raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise AsrError(
+                        "ASR_RESPONSE_TOO_LARGE",
+                        f"ASR response body exceeded maximum allowed size ({MAX_RESPONSE_BYTES} bytes).",
+                    )
+                return int(getattr(resp, "status", 200)), hdrs, raw
         except urllib.error.HTTPError as exc:
             hdrs = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
-            body = exc.read() if hasattr(exc, "read") else b""
+            body = exc.read(MAX_ERROR_RESPONSE_BYTES) if hasattr(exc, "read") else b""
             return int(exc.code), hdrs, body
 
     def transcribe(
@@ -363,6 +404,7 @@ class OpenAICompatAsrProvider:
         cost_guard: Optional[CostGuard] = None,
         telemetry: Optional[TelemetryRecorder] = None,
     ) -> TranscriptResult:
+        language = _validate_no_control_chars(language, field_name="language")
         path, _ = _validate_audio_file(Path(audio_path), max_upload_mb=self.max_upload_mb)
         if not self.api_key and not self.allow_local_http:
             raise AsrError(
@@ -473,7 +515,8 @@ class OpenAICompatAsrProvider:
                 return result
 
             if status in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                delay = parse_retry_after_seconds(resp_headers) or min(8.0, 0.5 * (2**attempt))
+                ra = parse_retry_after_seconds(resp_headers)
+                delay = ra if ra is not None else min(8.0, 0.5 * (2**attempt))
                 self._sleep(delay)
                 continue
 
@@ -507,12 +550,13 @@ class Qwen3AsrLocalProvider:
         max_upload_mb: float = HARD_MAX_UPLOAD_MB,
         runner: Optional[Callable[[Path, str, str], Dict[str, Any]]] = None,
     ) -> None:
-        self.model = model
+        self.model = _validate_no_control_chars(model, field_name="model")
         if isinstance(max_upload_mb, bool) or not math.isfinite(float(max_upload_mb)) or float(max_upload_mb) <= 0.0:
             raise ValueError(f"max_upload_mb must be finite and > 0, got {max_upload_mb!r}")
         self.max_upload_mb = min(float(max_upload_mb), HARD_MAX_UPLOAD_MB)
         self._runner = runner
         self._loaded_model: Any = None
+        self._loaded_model_name: Optional[str] = None
 
     def transcribe(
         self,
@@ -523,6 +567,7 @@ class Qwen3AsrLocalProvider:
         cost_guard: Optional[CostGuard] = None,
         telemetry: Optional[TelemetryRecorder] = None,
     ) -> TranscriptResult:
+        language = _validate_no_control_chars(language, field_name="language")
         path, _ = _validate_audio_file(Path(audio_path), max_upload_mb=self.max_upload_mb)
         est_dur_ms = estimate_audio_duration_ms(path)
 
@@ -559,8 +604,9 @@ class Qwen3AsrLocalProvider:
             try:
                 import qwen_asr  # type: ignore[import-not-found]
 
-                if self._loaded_model is None:
+                if self._loaded_model is None or self._loaded_model_name != self.model:
                     self._loaded_model = qwen_asr.load_model(self.model)
+                    self._loaded_model_name = self.model
                 out = self._loaded_model.transcribe(str(path), language=language)
                 raw_bytes = json.dumps(out, ensure_ascii=False).encode("utf-8")
                 result = _parse_openai_transcription_payload(
@@ -616,6 +662,7 @@ class DevStubAsrProvider:
                 "DEV_ASR_FORBIDDEN_IN_PROD",
                 "DevStubAsrProvider is strictly dev-only and forbidden when --prod is enabled.",
             )
+        language = _validate_no_control_chars(language, field_name="language")
         path, _ = _validate_audio_file(Path(audio_path), max_upload_mb=HARD_MAX_UPLOAD_MB)
         dur_ms = max(2000, estimate_audio_duration_ms(path))
         mid = dur_ms // 2
@@ -675,7 +722,10 @@ def create_asr_transcriber(
         return Qwen3AsrLocalProvider(model=model or "Qwen/Qwen3-ASR-1.7B")
     if name == "dev_stub":
         return DevStubAsrProvider()
+    from backend.core.security import build_default_scrubber
+
+    safe_name = build_default_scrubber().scrub_text(raw_name)
     raise AsrError(
         "ASR_UNKNOWN_BACKEND",
-        f"Unsupported asr_backend {name!r}; expected one of: openai_compat, qwen3_asr, dev_stub.",
+        f"Unsupported asr_backend {safe_name!r}; expected one of: openai_compat, qwen3_asr, dev_stub.",
     )

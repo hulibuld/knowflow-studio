@@ -54,9 +54,38 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _is_macos_system_root_symlink(path: Path) -> bool:
+    """Allow standard macOS root OS symlinks (/tmp, /var, /etc -> private/*) during ancestor checks."""
+    if str(path) not in ("/tmp", "/var", "/etc"):
+        return False
+    try:
+        target = os.readlink(path)
+        return target in ("private/tmp", "private/var", "private/etc", "/private/tmp", "/private/var", "/private/etc")
+    except OSError:
+        return False
+
+
 def _check_not_symlink(path: Path, *, label: str) -> None:
     if path.is_symlink():
         raise RefManifestError("REF_SYMLINK_FORBIDDEN", f"Symlink is forbidden for {label}: {path.name}")
+
+
+def _check_path_and_ancestors_not_symlink(path: Path, *, label: str) -> None:
+    """Reject symlinks on `path` or any of its non-OS-root ancestor directories (before `..` collapse)."""
+    raw_path = path if path.is_absolute() else (Path.cwd() / path)
+    cur = Path(raw_path.anchor) if raw_path.anchor else Path(".")
+    for part in raw_path.parts[1:] if raw_path.anchor else raw_path.parts:
+        if part == ".":
+            continue
+        if part == "..":
+            cur = cur.parent
+            continue
+        cur = cur / part
+        if cur.is_symlink() and not _is_macos_system_root_symlink(cur):
+            raise RefManifestError(
+                "REF_SYMLINK_FORBIDDEN",
+                f"Symlink is forbidden in {label} path component: {cur.name}",
+            )
 
 
 def _validate_rel_posix_path(rel_path: str, *, field_name: str = "rel_path") -> str:
@@ -239,7 +268,7 @@ class ManifestScanResult:
 def load_import_manifest(manifest_path: Path | str) -> LocalImportManifest:
     """Load and validate an existing `import_manifest.json`, rejecting symlinks and corrupt JSON."""
     mp = Path(manifest_path)
-    _check_not_symlink(mp, label="import_manifest.json")
+    _check_path_and_ancestors_not_symlink(mp, label="import_manifest.json")
     if not mp.is_file():
         raise RefManifestError("REF_MANIFEST_NOT_FOUND", f"Import manifest not found: {mp}")
     try:
@@ -322,18 +351,17 @@ def scan_and_update_manifest(
             raise RefManifestError("REF_INVALID_ARGUMENT", f"Invalid manifest_id {manifest_id!r}: must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,127}}$")
 
     root = Path(source_dir)
-    _check_not_symlink(root, label="source_dir")
+    _check_path_and_ancestors_not_symlink(root, label="source_dir")
     if not root.exists() or not root.is_dir():
         raise RefManifestError("REF_SOURCE_DIR_MISSING", f"Import directory does not exist: {root}")
 
     mp = Path(manifest_path) if manifest_path is not None else (root / "import_manifest.json")
-    _check_not_symlink(mp, label="import_manifest.json")
-    _check_not_symlink(mp.parent, label="manifest parent dir")
+    _check_path_and_ancestors_not_symlink(mp, label="import_manifest.json")
     try:
         mp.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise RefManifestError("REF_MANIFEST_IO_ERROR", f"Cannot create manifest parent directory: {exc}") from exc
-    _check_not_symlink(mp.parent, label="manifest parent dir")
+    _check_path_and_ancestors_not_symlink(mp, label="import_manifest.json")
 
     lock = JobLock(mp.parent / ".knowflow_ref.lock", timeout=lock_timeout)
     try:
@@ -469,7 +497,7 @@ def mark_item_status(
 ) -> LocalImportManifest:
     """Atomically update a single item's checkpoint status in `import_manifest.json`."""
     mp = Path(manifest_path)
-    _check_not_symlink(mp, label="import_manifest.json")
+    _check_path_and_ancestors_not_symlink(mp, label="import_manifest.json")
     if not mp.is_file():
         raise RefManifestError("REF_MANIFEST_NOT_FOUND", f"Import manifest not found: {mp}")
 

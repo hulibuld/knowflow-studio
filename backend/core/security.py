@@ -17,7 +17,7 @@ from typing import Any, Iterable, List, Optional, Set
 
 _MIN_REGISTERED_SECRET_LEN = 6
 
-_URL_USERINFO_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s'\",;}{@]+@)")
+_URL_USERINFO_RE = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)([^/\s'\",;}{?#]+@)")
 _DIGEST_AUTH_RE = re.compile(
     r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*['\"]?digest\s+)([^\r\n}]+)"
 )
@@ -25,14 +25,10 @@ _AUTH_HEADER_RE = re.compile(
     r"(?i)(['\"]?authorization['\"]?\s*[:=]\s*['\"]?(?:(?:bearer|basic|token)\s+)?)([^\s'\",;}{]+)"
 )
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)([^\s'\",;}{]+)")
-# Explicit credential keys always redact any value
 _EXPLICIT_CRED_KV_RE = re.compile(
     r"(?i)((?:(?<![A-Za-z0-9_-])['\"]?(?:x-api-key|api[_-]?key|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|fish[_-]?api[_-]?key|openai[_-]?api[_-]?key)['\"]?|(?:^|(?<=[\s?&;,]))['\"]?(?:secret|password)['\"]?)\s*[:=]\s*['\"]?)([^\s'\",;}{&#]+)"
 )
-# URL query parameters ?token=... / &key=... always redact
 _URL_QUERY_TOKEN_RE = re.compile(r"(?i)((?<=[?&])(?:token|key)=)([^\s'\",;}{&#]+)")
-# Bare `key=` / `token=` in logs only redact credential-like ASCII strings >= 12 chars
-# (prevents mangling normal log fields like `key=ch01_b01` or `token=的`)
 _BARE_LONG_TOKEN_KV_RE = re.compile(
     r"(?i)((?:^|(?<=[\s;,]))['\"]?(?:token|key)['\"]?\s*[:=]\s*['\"]?)([A-Za-z0-9_./+-]{12,})"
 )
@@ -43,7 +39,6 @@ _VOICE_ID_KV_RE = re.compile(
     r"(?i)((?:['\"]?voice_id['\"]?|['\"]?reference_id['\"]?)\s*[:=]\s*['\"]?)([^\s'\",;}{&#]+)"
 )
 
-# Local user home path patterns -> ~/ (supports raw and JSON-escaped Windows backslashes)
 _POSIX_HOME_PATH_RE = re.compile(r"(?:/Users|/home)/[^/\s'\",;:}{]+(?=/|[\s'\",;:}{]|$)")
 _WIN_HOME_PATH_RE = re.compile(r"[A-Za-z]:\\{1,4}Users\\{1,4}[^\\\s'\",;:}{]+(?=\\|[\s'\",;:}{]|$)")
 
@@ -125,7 +120,6 @@ class Scrubber:
             return text
         out = text
 
-        # 1. Exact registered secrets, voice IDs, and private snippets first (longest-first)
         for sec in self._secrets:
             out = out.replace(sec, "[REDACTED_SECRET]")
         for vid in self._voice_ids:
@@ -133,18 +127,15 @@ class Scrubber:
         for snip in self._private_snippets:
             out = out.replace(snip, "[REDACTED_PRIVATE]")
 
-        # 2. Current user's exact home dir (handles non-standard home locations too)
         if self._home_str and len(self._home_str) > 1:
             out = out.replace(self._home_str, "~")
             posix_home = self._home_str.replace("\\", "/")
             if posix_home != self._home_str:
                 out = out.replace(posix_home, "~")
 
-        # 3. Generic POSIX / Windows home paths containing usernames
         out = _POSIX_HOME_PATH_RE.sub("~", out)
         out = _WIN_HOME_PATH_RE.sub("~", out)
 
-        # 4. URL userinfo, header / key=value / query / token regexes
         out = _URL_USERINFO_RE.sub(r"\1[REDACTED_USERINFO]@", out)
         out = _DIGEST_AUTH_RE.sub(r"\1[REDACTED_TOKEN]", out)
         out = _AUTH_HEADER_RE.sub(r"\1[REDACTED_TOKEN]", out)
@@ -212,6 +203,7 @@ def build_default_scrubber(
         val
         for name in (
             "OPENAI_API_KEY",
+        "KNOWFLOW_ASR_API_KEY",
             "FISH_API_KEY",
             "FISH_AUDIO_API_KEY",
             "ALIGNER_BEARER_TOKEN",

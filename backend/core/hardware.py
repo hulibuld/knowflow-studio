@@ -333,12 +333,32 @@ def verify_cache_integrity(cache_dir: Optional[Path | str] = None) -> CacheInteg
     )
 
 
+def _sanitize_single_line(text: str, *, max_len: int = 128) -> str:
+    import unicodedata
+
+    cleaned = "".join(
+        " " if (ord(ch) < 32 or ord(ch) == 127 or unicodedata.category(ch) in ("Cc", "Cf")) else ch
+        for ch in text
+    ).strip()
+    return cleaned[:max_len]
+
+
 def _probe_asr_backend(scrubber: Optional[Scrubber] = None) -> Dict[str, Any]:
     import importlib.util
 
     scrub = scrubber or build_default_scrubber()
-    selected = (os.environ.get("KNOWFLOW_ASR_BACKEND") or "openai_compat").strip().lower()
-    has_openai_key = bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("KNOWFLOW_ASR_API_KEY"))
+    raw_selected = (os.environ.get("KNOWFLOW_ASR_BACKEND") or "").strip()
+    if not raw_selected:
+        selected = "openai_compat"
+        is_known_backend = True
+    elif raw_selected.lower() in ("openai_compat", "qwen3_asr", "dev_stub"):
+        selected = raw_selected.lower()
+        is_known_backend = True
+    else:
+        # Unknown backend (including control/bidi chars): scrub + sanitize strictly for safe display/warning
+        selected = _sanitize_single_line(scrub.scrub_text(raw_selected)) or "<invalid>"
+        is_known_backend = False
+    has_openai_key = bool((os.environ.get("OPENAI_API_KEY") or "").strip() or (os.environ.get("KNOWFLOW_ASR_API_KEY") or "").strip())
     raw_base_url = (
         os.environ.get("KNOWFLOW_ASR_BASE_URL")
         or os.environ.get("OPENAI_BASE_URL")
@@ -346,17 +366,19 @@ def _probe_asr_backend(scrubber: Optional[Scrubber] = None) -> Dict[str, Any]:
     ).strip()
     qwen3_installed = importlib.util.find_spec("qwen_asr") is not None
     aligner_url = os.environ.get("KNOWFLOW_ALIGNER_URL")
-    ready = (selected == "openai_compat" and has_openai_key) or (selected == "qwen3_asr" and qwen3_installed)
+    ready = is_known_backend and (
+        (selected == "openai_compat" and has_openai_key) or (selected == "qwen3_asr" and qwen3_installed)
+    )
     asr_warning: Optional[str] = None
-    if selected == "dev_stub":
+    if is_known_backend and selected == "dev_stub":
         asr_warning = "DEV_STUB_ASR_SELECTED: dev_stub is strictly dev-only and forbidden in --prod."
-    elif selected not in ("openai_compat", "qwen3_asr"):
+    elif not is_known_backend:
         asr_warning = f"ASR_UNKNOWN_BACKEND: unsupported KNOWFLOW_ASR_BACKEND={selected!r} (expected openai_compat or qwen3_asr)."
     return {
         "default_backend": "openai_compat",
         "selected_backend": selected,
         "openai_compat_configured": has_openai_key,
-        "openai_compat_base_url": scrub.scrub_text(raw_base_url),
+        "openai_compat_base_url": _sanitize_single_line(scrub.scrub_text(raw_base_url), max_len=256),
         "qwen3_asr_installed": qwen3_installed,
         "ready": ready,
         "warning": asr_warning,
@@ -391,6 +413,8 @@ def run_hardware_probe(
 
     if not cache.manifest_present or not cache.fonts_ok or not cache.audio_ok:
         issues.append("Cache ~/.cache/knowflow/ incomplete; run `knowflow setup`.")
+    if isinstance(asr.get("warning"), str) and asr["warning"].startswith("ASR_UNKNOWN_BACKEND:"):
+        issues.append(asr["warning"])
 
     # Scrub paths containing local usernames before returning
     ff.ffmpeg_path = scrub.scrub_text(ff.ffmpeg_path) if ff.ffmpeg_path else None
