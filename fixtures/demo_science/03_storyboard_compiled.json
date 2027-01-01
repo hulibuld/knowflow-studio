@@ -1,0 +1,129 @@
+{
+  "schema_version": "1.0",
+  "job_id": "demo_science",
+  "source_sha256": "05374203cd9d998fcd2bd293f0f6287c1dc460cec0b6e76b500409e835066fd8",
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "visual_hash": "f639fb4cea13c190a9d9bc8781c3fdf866ae4c4e49fc343ac2661d7202f21735",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3000,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "瑞利散射核心机制",
+            "subtitle": "物理光学基础",
+            "bullets": [
+              "分子尺寸远小于可见光波段",
+              "光强随波长四次方快速衰减"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3000,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "data_chart",
+            "chart_type": "bar",
+            "title": "蓝光与红光波长对比",
+            "unit_label": "纳米",
+            "unit_scale": null,
+            "is_illustrative": false,
+            "source_quotes": [
+              "可见光谱中，蓝光波长约450纳米，红光波长约650纳米。"
+            ],
+            "points": [
+              {
+                "label": "蓝光",
+                "value": 450.0
+              },
+              {
+                "label": "红光",
+                "value": 650.0
+              }
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "visual_hash": "63c572cc406161b958c1f4e696909e592c7c93f59ac3759c362473d9365313cd",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3000,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "split_compare",
+            "title": "正午蓝天与黄昏晚霞",
+            "left_heading": "正午直射",
+            "right_heading": "黄昏斜射",
+            "left_items": [
+              "大气光学路径较短",
+              "短波散射充盈视野"
+            ],
+            "right_items": [
+              "大气光学路径拉长",
+              "红橙长波穿透抵达"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3000,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "timeline_cycle",
+            "title": "光线穿越大气四步",
+            "nodes": [
+              {
+                "label": "阶段一",
+                "title": "太阳入射",
+                "detail": "包含全波段光谱"
+              },
+              {
+                "label": "阶段二",
+                "title": "分子碰撞",
+                "detail": "触发瑞利散射"
+              },
+              {
+                "label": "阶段三",
+                "title": "短波偏折",
+                "detail": "途中大幅衰减"
+              },
+              {
+                "label": "阶段四",
+                "title": "长波直达",
+                "detail": "形成晚霞色彩"
+              }
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    }
+  ],
+  "illustrative_chart_ratio": 0.0,
+  "warnings": []
+}

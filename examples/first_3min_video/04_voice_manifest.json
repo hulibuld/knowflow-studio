@@ -1,0 +1,195 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "script_source_sha256": "a5e1268a8252248afb0ae6553a842187486062198f4b580f98e099c8acd0dec6",
+  "provider": "offline_synth_dev",
+  "prod_mode": false,
+  "voice_consent": null,
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "audio_hash": "e3427f4d2da57ca13ce8f23437f10e64ca47572d48f589472472b2bc7946512d",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch01.wav",
+      "wav_sha256": "f68f2ad18d1548daca1c0182962c3e7987a2d85dff5d79a45324ff8eb72ade74",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "audio_hash": "98f64a4fbe7b76eeab08c42bd3ac4cd6bb8a46b91a263fc580ca8c2b509f244c",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch02.wav",
+      "wav_sha256": "9a3198b1d2cfa0f28760b3df39f41a3887f4226b27186ca428c789dafd26c565",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    },
+    {
+      "chapter_id": "ch03",
+      "audio_hash": "ae4611ef9832f4cb7e5564f036e819b175c8b5ba8b5a4569b0eea77349103ef9",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch03.wav",
+      "wav_sha256": "e4fc2e2a27e3365bc77603844bc63cee2a4fc968238c61c4a6c36b479008c300",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    },
+    {
+      "chapter_id": "ch04",
+      "audio_hash": "c07e21aecf4ce99a01bdf304c55c114157db020f83f0dd17d078553d1b95bcca",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch04.wav",
+      "wav_sha256": "4ac523fdf21d456475b29fddc60b6ef3920ec4637b0ee3acca84b723412263f7",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    },
+    {
+      "chapter_id": "ch05",
+      "audio_hash": "675cebe182ce28b4663dc4b2d718c541adf965982984715af944ab0ab500f3c1",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch05.wav",
+      "wav_sha256": "cfa84a57d8505ea9e435a4974d979cb7c8218ff465fae95e3e7a8bf0c6cf612b",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    },
+    {
+      "chapter_id": "ch06",
+      "audio_hash": "e420b10d2d32c4d0d46436642803d4c5fe3ebafece8a691d45084d2f48d85451",
+      "provider": "offline_synth_dev",
+      "model": "speech_band_48k_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "ed123f68a0b4a3130dfe3454bafd4f0d7a4bc07b96886d4e750213f851e9471a",
+      "wav_path": "audio/ch06.wav",
+      "wav_sha256": "9078b31114d15530ae47033e12ed4978d55ae690f3da8ca8da4d377eca41e0aa",
+      "duration_ms": 30000,
+      "qc": {
+        "duration_ms": 30000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": false,
+      "cost_usd": 0.0,
+      "warnings": [
+        "OFFLINE_SYNTH_DEV_AUDIO"
+      ]
+    }
+  ],
+  "total_duration_ms": 180000,
+  "total_cost_usd": 0.0,
+  "warnings": [
+    "OFFLINE_SYNTH_DEV_AUDIO"
+  ]
+}

@@ -1,0 +1,1354 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "render_stack": "stub_dev",
+  "fps": 30,
+  "scale": 0.5,
+  "width": 960,
+  "height": 540,
+  "prod_mode": false,
+  "ai_label_enabled": true,
+  "ai_badge_text": "AI 辅助生成",
+  "ai_badge_box_px": {
+    "x": 854,
+    "y": 14,
+    "width": 88,
+    "height": 20
+  },
+  "subtitle_style_sha256": "fa963f32a65293b965e5a1f7d0e5c502659ef5161b8468fb9caf7e3c1db6d28a",
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "visual_hash": "7d1c7cefc8d5546c77e876b07f7ccdb04dd54ec3fd7271c6d7907d98d84f7bb3",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch01.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b01",
+          "primitive": "editorial_card",
+          "start_frame": 0,
+          "end_frame": 294,
+          "frame_count": 294,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            74,
+            191,
+            293
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 74,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 191,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 293,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch01_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b02",
+          "primitive": "evidence_doc",
+          "start_frame": 294,
+          "end_frame": 612,
+          "frame_count": 318,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            111,
+            317
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 111,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 317,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch01_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b03",
+          "primitive": "split_compare",
+          "start_frame": 612,
+          "end_frame": 900,
+          "frame_count": 288,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            86,
+            202,
+            287
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 86,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 202,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 287,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch01_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "visual_hash": "19e036d2f9ed7c1d57322bb43a9b798807cd2f3628fd28780dfd4ee751e11fee",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch02.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b01",
+          "primitive": "editorial_card",
+          "start_frame": 0,
+          "end_frame": 299,
+          "frame_count": 299,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            75,
+            194,
+            298
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 75,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 194,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 298,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch02_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b02",
+          "primitive": "data_chart",
+          "start_frame": 299,
+          "end_frame": 641,
+          "frame_count": 342,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            86,
+            188,
+            291,
+            341
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 86,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 188,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 291,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 341,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch02_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b03",
+          "primitive": "editorial_card",
+          "start_frame": 641,
+          "end_frame": 900,
+          "frame_count": 259,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            65,
+            168,
+            258
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 65,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 168,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 258,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch02_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    },
+    {
+      "chapter_id": "ch03",
+      "visual_hash": "6e162d8a698637f2c9b6a85e210b9c483e59c546216b84f51c6defcf593b43e2",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch03.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b01",
+          "primitive": "timeline_cycle",
+          "start_frame": 0,
+          "end_frame": 323,
+          "frame_count": 323,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            65,
+            162,
+            258,
+            322
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 65,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 162,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 258,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 322,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch03_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b02",
+          "primitive": "evidence_doc",
+          "start_frame": 323,
+          "end_frame": 638,
+          "frame_count": 315,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            110,
+            314
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 110,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 314,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch03_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b03",
+          "primitive": "split_compare",
+          "start_frame": 638,
+          "end_frame": 900,
+          "frame_count": 262,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            79,
+            183,
+            261
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 79,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 183,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 261,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch03_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    },
+    {
+      "chapter_id": "ch04",
+      "visual_hash": "4f6911af8d1a99f80fb4bca531261ec8e7b110e5c73048cb444ce0fb07c6cab9",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch04.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b01",
+          "primitive": "editorial_card",
+          "start_frame": 0,
+          "end_frame": 307,
+          "frame_count": 307,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            77,
+            200,
+            306
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 77,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 200,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 306,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch04_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b02",
+          "primitive": "data_chart",
+          "start_frame": 307,
+          "end_frame": 639,
+          "frame_count": 332,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            83,
+            183,
+            282,
+            331
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 83,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 183,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 282,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 331,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch04_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b03",
+          "primitive": "timeline_cycle",
+          "start_frame": 639,
+          "end_frame": 900,
+          "frame_count": 261,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            52,
+            130,
+            209,
+            260
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 52,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 130,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 209,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 260,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch04_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    },
+    {
+      "chapter_id": "ch05",
+      "visual_hash": "08d0549bc4129cc52b798195a1de4603c36ef00c12f625a8ce7273fb3a712f09",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch05.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b01",
+          "primitive": "editorial_card",
+          "start_frame": 0,
+          "end_frame": 307,
+          "frame_count": 307,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            77,
+            200,
+            306
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 77,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 200,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 306,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch05_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b02",
+          "primitive": "evidence_doc",
+          "start_frame": 307,
+          "end_frame": 650,
+          "frame_count": 343,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            120,
+            342
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 120,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 342,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch05_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b03",
+          "primitive": "split_compare",
+          "start_frame": 650,
+          "end_frame": 900,
+          "frame_count": 250,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            75,
+            175,
+            249
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 75,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 175,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 249,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch05_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    },
+    {
+      "chapter_id": "ch06",
+      "visual_hash": "1e4aaa677702ac084d76b0fa0cde0d232c8acd67451b32d70f082898f9533004",
+      "backend": "stub_dev",
+      "fps": 30,
+      "width": 960,
+      "height": 540,
+      "frame_count": 900,
+      "duration_ms": 30000,
+      "video_path": "renders/ch06.mp4",
+      "video_sha256": "3a9b723d48102e7c6d07c9e03c267034a0d2840d4a66a1b2ee1f6ce74def95ae",
+      "beats": [
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b01",
+          "primitive": "timeline_cycle",
+          "start_frame": 0,
+          "end_frame": 305,
+          "frame_count": 305,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            61,
+            152,
+            244,
+            304
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 61,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 152,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 244,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 304,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch06_b01.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b02",
+          "primitive": "editorial_card",
+          "start_frame": 305,
+          "end_frame": 595,
+          "frame_count": 290,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            72,
+            188,
+            289
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 72,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 188,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 289,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch06_b02.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b03",
+          "primitive": "editorial_card",
+          "start_frame": 595,
+          "end_frame": 900,
+          "frame_count": 305,
+          "breathing_tail_frames": 0,
+          "max_subtitle_lines": 2,
+          "safe_zone_bottom_px": 108,
+          "check_frames": [
+            0,
+            76,
+            198,
+            304
+          ],
+          "layout_checks": [
+            {
+              "frame_index": 0,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 76,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 198,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            },
+            {
+              "frame_index": 304,
+              "ok": true,
+              "overflow_x_px": 0.0,
+              "overflow_y_px": 0.0,
+              "safe_zone_collision": false,
+              "ai_badge_collision": false,
+              "missing_glyphs": false,
+              "fonts_ready": true,
+              "reasons": []
+            }
+          ],
+          "repair_attempts": 0,
+          "scene_html_path": "renders/scenes/ch06_b03.html",
+          "illustrative_badge_rendered": false,
+          "media_asset_id": null
+        }
+      ],
+      "warnings": [
+        "DEV_STUB_RENDERER_USED: deterministic dev-only stub render backend."
+      ]
+    }
+  ],
+  "warnings": []
+}

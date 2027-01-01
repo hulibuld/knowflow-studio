@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "job_id": "demo_science",
+  "script_source_sha256": "32d3aca02bc36ebf4109a8ed99ce2eded39b1b6ab5202bd8dfb5f19d47dbfc7f",
+  "provider": "fixture_replay",
+  "prod_mode": false,
+  "voice_consent": null,
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "audio_hash": "4366fa49383126543651b8a457bc95aa1cac61533adf44efc54f4991c87bb92b",
+      "provider": "fixture_replay",
+      "model": "demo_fixture_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "5fd9b3f69e0aa3b702237275d827800d20c2c8a46865b074165dabb13acf8b26",
+      "wav_path": "audio/ch01.wav",
+      "wav_sha256": "dbff2c7ab607ebe253083b3796af6e32b0f74ae0bb3fdebf0185016b9362b6a0",
+      "duration_ms": 7000,
+      "qc": {
+        "duration_ms": 7000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": true,
+      "cost_usd": 0.0,
+      "warnings": [
+        "DEMO_FIXTURE_AUDIO_REPLAY"
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "audio_hash": "5e7acf1eebd2c00d24acafd8cc1e875115a8b82c6a36828242005a93f6838e7e",
+      "provider": "fixture_replay",
+      "model": "demo_fixture_v1",
+      "pron_strategy": "none",
+      "voice_fingerprint": "5fd9b3f69e0aa3b702237275d827800d20c2c8a46865b074165dabb13acf8b26",
+      "wav_path": "audio/ch02.wav",
+      "wav_sha256": "f5b7da6d7ac563a46a680fffb7465a4b16c40cedc3cefec19acf56c8cdc023ee",
+      "duration_ms": 7000,
+      "qc": {
+        "duration_ms": 7000,
+        "sample_rate_hz": 48000,
+        "channels": 2,
+        "peak_dbfs": -3.5,
+        "input_i_lufs": -18.0,
+        "input_tp_dbtp": -3.5,
+        "measured_i_lufs": -18.0,
+        "measured_tp_dbtp": -3.5,
+        "target_i_lufs": -18.0,
+        "target_tp_dbtp": -3.0,
+        "loudnorm_mode": "linear",
+        "warnings": []
+      },
+      "cache_hit": true,
+      "cost_usd": 0.0,
+      "warnings": [
+        "DEMO_FIXTURE_AUDIO_REPLAY"
+      ]
+    }
+  ],
+  "total_duration_ms": 14000,
+  "total_cost_usd": 0.0,
+  "warnings": [
+    "DEMO_FIXTURE_AUDIO_REPLAY"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "title": "first_3min_video",
+  "status": "completed",
+  "fps": 30,
+  "prod_mode": false,
+  "allow_fast_beat": false,
+  "allow_degraded": false,
+  "max_cost_usd": null,
+  "script_source_sha256": null,
+  "storyboard_source_sha256": null,
+  "voice_consent": null,
+  "chapters": {},
+  "created_at": "2027-01-01T07:51:15.746088Z",
+  "updated_at": "2027-01-01T07:51:44.532646Z"
+}

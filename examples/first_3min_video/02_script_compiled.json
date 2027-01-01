@@ -1,0 +1,1153 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "source_sha256": "a5e1268a8252248afb0ae6553a842187486062198f4b580f98e099c8acd0dec6",
+  "chars_per_sec": 4.8,
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "title": "",
+      "audio_hash": "e3427f4d2da57ca13ce8f23437f10e64ca47572d48f589472472b2bc7946512d",
+      "est_total_dur_ms": 29375,
+      "beats": [
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b01",
+          "raw_text": "我们常听说全球气温比工业化前升高了一点五度，但你有没有想过，人类究竟是如何给整颗地球精准量体温的？",
+          "display": "我们常听说全球气温比工业化前升高了一点五度，但你有没有想过，人类究竟是如何给整颗地球精准量体温的？",
+          "spoken": "我们常听说全球气温比工业化前升高了一点五度，但你有没有想过，人类究竟是如何给整颗地球精准量体温的？",
+          "est_dur_ms": 9583,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "我们常听说全球气温比工业化前升高了一点五度，但你有没有想过，人类究竟是如何给整颗地球精准量体温的？",
+              "spoken_text": "我们常听说全球气温比工业化前升高了一点五度，但你有没有想过，人类究竟是如何给整颗地球精准量体温的？",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 49,
+              "spoken_start": 0,
+              "spoken_end": 49,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b02",
+          "raw_text": "现代全球温度基准线始于1850年。科学家把陆地百叶箱读数与远洋商船海表测温拼接，才建起跨越百年的连续记录。",
+          "display": "现代全球温度基准线始于1850年。科学家把陆地百叶箱读数与远洋商船海表测温拼接，才建起跨越百年的连续记录。",
+          "spoken": "现代全球温度基准线始于一八五零年。科学家把陆地百叶箱读数与远洋商船海表测温拼接，才建起跨越百年的连续记录。",
+          "est_dur_ms": 10417,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "现代全球温度基准线始于",
+              "spoken_text": "现代全球温度基准线始于",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 11,
+              "spoken_start": 0,
+              "spoken_end": 11,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "1850年",
+              "spoken_text": "一八五零年",
+              "rule": "year",
+              "display_start": 11,
+              "display_end": 16,
+              "spoken_start": 11,
+              "spoken_end": 16,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "。科学家把陆地百叶箱读数与远洋商船海表测温拼接，才建起跨越百年的连续记录。",
+              "spoken_text": "。科学家把陆地百叶箱读数与远洋商船海表测温拼接，才建起跨越百年的连续记录。",
+              "rule": "plain",
+              "display_start": 16,
+              "display_end": 53,
+              "spoken_start": 16,
+              "spoken_end": 53,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "1850年",
+              "expanded": "一八五零年",
+              "rule": "year"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b03",
+          "raw_text": "早期站点高度集中在欧美航线与城市，为了消除采样偏差，学者们不断重新校准仪器并重构网格化温度序列。",
+          "display": "早期站点高度集中在欧美航线与城市，为了消除采样偏差，学者们不断重新校准仪器并重构网格化温度序列。",
+          "spoken": "早期站点高度集中在欧美航线与城市，为了消除采样偏差，学者们不断重新校准仪器并重构网格化温度序列。",
+          "est_dur_ms": 9375,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "早期站点高度集中在欧美航线与城市，为了消除采样偏差，学者们不断重新校准仪器并重构网格化温度序列。",
+              "spoken_text": "早期站点高度集中在欧美航线与城市，为了消除采样偏差，学者们不断重新校准仪器并重构网格化温度序列。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 48,
+              "spoken_start": 0,
+              "spoken_end": 48,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "title": "",
+      "audio_hash": "98f64a4fbe7b76eeab08c42bd3ac4cd6bb8a46b91a263fc580ca8c2b509f244c",
+      "est_total_dur_ms": 32291,
+      "beats": [
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b01",
+          "raw_text": "光测温度还不够，1958年地球化学家基林登上夏威夷莫纳罗亚火山，架起高精度红外气体分析仪，开始逐日记录二氧化碳。",
+          "display": "光测温度还不够，1958年地球化学家基林登上夏威夷莫纳罗亚火山，架起高精度红外气体分析仪，开始逐日记录二氧化碳。",
+          "spoken": "光测温度还不够，一九五八年地球化学家基林登上夏威夷莫纳罗亚火山，架起高精度红外气体分析仪，开始逐日记录二氧化碳。",
+          "est_dur_ms": 10833,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "光测温度还不够，",
+              "spoken_text": "光测温度还不够，",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 8,
+              "spoken_start": 0,
+              "spoken_end": 8,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s001",
+              "beat_id": "b01",
+              "display_text": "1958年",
+              "spoken_text": "一九五八年",
+              "rule": "year",
+              "display_start": 8,
+              "display_end": 13,
+              "spoken_start": 8,
+              "spoken_end": 13,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s002",
+              "beat_id": "b01",
+              "display_text": "地球化学家基林登上夏威夷莫纳罗亚火山，架起高精度红外气体分析仪，开始逐日记录二氧化碳。",
+              "spoken_text": "地球化学家基林登上夏威夷莫纳罗亚火山，架起高精度红外气体分析仪，开始逐日记录二氧化碳。",
+              "rule": "plain",
+              "display_start": 13,
+              "display_end": 56,
+              "spoken_start": 13,
+              "spoken_end": 56,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b01",
+              "original": "1958年",
+              "expanded": "一九五八年",
+              "rule": "year"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b02",
+          "raw_text": "1958年观测起点，大气二氧化碳年均浓度约315ppm；到了2024年，这一数字已升至约422ppm，画出著名的基林曲线。",
+          "display": "1958年观测起点，大气二氧化碳年均浓度约315ppm；到了2024年，这一数字已升至约422ppm，画出著名的基林曲线。",
+          "spoken": "一九五八年观测起点，大气二氧化碳年均浓度约三百一十五ppm；到了二零二四年，这一数字已升至约四百二十二ppm，画出著名的基林曲线。",
+          "est_dur_ms": 12083,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "1958年",
+              "spoken_text": "一九五八年",
+              "rule": "year",
+              "display_start": 0,
+              "display_end": 5,
+              "spoken_start": 0,
+              "spoken_end": 5,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "观测起点，大气二氧化碳年均浓度约",
+              "spoken_text": "观测起点，大气二氧化碳年均浓度约",
+              "rule": "plain",
+              "display_start": 5,
+              "display_end": 21,
+              "spoken_start": 5,
+              "spoken_end": 21,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "315",
+              "spoken_text": "三百一十五",
+              "rule": "number",
+              "display_start": 21,
+              "display_end": 24,
+              "spoken_start": 21,
+              "spoken_end": 26,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s003",
+              "beat_id": "b02",
+              "display_text": "ppm；到了",
+              "spoken_text": "ppm；到了",
+              "rule": "plain",
+              "display_start": 24,
+              "display_end": 30,
+              "spoken_start": 26,
+              "spoken_end": 32,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s004",
+              "beat_id": "b02",
+              "display_text": "2024年",
+              "spoken_text": "二零二四年",
+              "rule": "year",
+              "display_start": 30,
+              "display_end": 35,
+              "spoken_start": 32,
+              "spoken_end": 37,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s005",
+              "beat_id": "b02",
+              "display_text": "，这一数字已升至约",
+              "spoken_text": "，这一数字已升至约",
+              "rule": "plain",
+              "display_start": 35,
+              "display_end": 44,
+              "spoken_start": 37,
+              "spoken_end": 46,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s006",
+              "beat_id": "b02",
+              "display_text": "422",
+              "spoken_text": "四百二十二",
+              "rule": "number",
+              "display_start": 44,
+              "display_end": 47,
+              "spoken_start": 46,
+              "spoken_end": 51,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s007",
+              "beat_id": "b02",
+              "display_text": "ppm，画出著名的基林曲线。",
+              "spoken_text": "ppm，画出著名的基林曲线。",
+              "rule": "plain",
+              "display_start": 47,
+              "display_end": 61,
+              "spoken_start": 51,
+              "spoken_end": 65,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "1958年",
+              "expanded": "一九五八年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "315",
+              "expanded": "三百一十五",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b02",
+              "original": "2024年",
+              "expanded": "二零二四年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "422",
+              "expanded": "四百二十二",
+              "rule": "number"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b03",
+          "raw_text": "这条曲线不仅逐年抬升，还呈现北半球春夏植物吸收、秋冬释放的季节锯齿，成为地球呼吸最直观的科学证据。",
+          "display": "这条曲线不仅逐年抬升，还呈现北半球春夏植物吸收、秋冬释放的季节锯齿，成为地球呼吸最直观的科学证据。",
+          "spoken": "这条曲线不仅逐年抬升，还呈现北半球春夏植物吸收、秋冬释放的季节锯齿，成为地球呼吸最直观的科学证据。",
+          "est_dur_ms": 9375,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "这条曲线不仅逐年抬升，还呈现北半球春夏植物吸收、秋冬释放的季节锯齿，成为地球呼吸最直观的科学证据。",
+              "spoken_text": "这条曲线不仅逐年抬升，还呈现北半球春夏植物吸收、秋冬释放的季节锯齿，成为地球呼吸最直观的科学证据。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 49,
+              "spoken_start": 0,
+              "spoken_end": 49,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch03",
+      "title": "",
+      "audio_hash": "ae4611ef9832f4cb7e5564f036e819b175c8b5ba8b5a4569b0eea77349103ef9",
+      "est_total_dur_ms": 29791,
+      "beats": [
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b01",
+          "raw_text": "地面站点终究覆盖有限，1960年人类发射首颗气象卫星TIROS-1，在轨78天传回超过22000张俯瞰地球的云图。",
+          "display": "地面站点终究覆盖有限，1960年人类发射首颗气象卫星TIROS-1，在轨78天传回超过22000张俯瞰地球的云图。",
+          "spoken": "地面站点终究覆盖有限，一九六零年人类发射首颗气象卫星TIROS-1，在轨七十八天传回超过两万二千张俯瞰地球的云图。",
+          "est_dur_ms": 10625,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "地面站点终究覆盖有限，",
+              "spoken_text": "地面站点终究覆盖有限，",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 11,
+              "spoken_start": 0,
+              "spoken_end": 11,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s001",
+              "beat_id": "b01",
+              "display_text": "1960年",
+              "spoken_text": "一九六零年",
+              "rule": "year",
+              "display_start": 11,
+              "display_end": 16,
+              "spoken_start": 11,
+              "spoken_end": 16,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s002",
+              "beat_id": "b01",
+              "display_text": "人类发射首颗气象卫星",
+              "spoken_text": "人类发射首颗气象卫星",
+              "rule": "plain",
+              "display_start": 16,
+              "display_end": 26,
+              "spoken_start": 16,
+              "spoken_end": 26,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s003",
+              "beat_id": "b01",
+              "display_text": "TIROS-1",
+              "spoken_text": "TIROS-1",
+              "rule": "ascii_tech_preserved",
+              "display_start": 26,
+              "display_end": 33,
+              "spoken_start": 26,
+              "spoken_end": 33,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s004",
+              "beat_id": "b01",
+              "display_text": "，在轨",
+              "spoken_text": "，在轨",
+              "rule": "plain",
+              "display_start": 33,
+              "display_end": 36,
+              "spoken_start": 33,
+              "spoken_end": 36,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s005",
+              "beat_id": "b01",
+              "display_text": "78",
+              "spoken_text": "七十八",
+              "rule": "number",
+              "display_start": 36,
+              "display_end": 38,
+              "spoken_start": 36,
+              "spoken_end": 39,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s006",
+              "beat_id": "b01",
+              "display_text": "天传回超过",
+              "spoken_text": "天传回超过",
+              "rule": "plain",
+              "display_start": 38,
+              "display_end": 43,
+              "spoken_start": 39,
+              "spoken_end": 44,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s007",
+              "beat_id": "b01",
+              "display_text": "22000",
+              "spoken_text": "两万二千",
+              "rule": "number",
+              "display_start": 43,
+              "display_end": 48,
+              "spoken_start": 44,
+              "spoken_end": 48,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s008",
+              "beat_id": "b01",
+              "display_text": "张俯瞰地球的云图。",
+              "spoken_text": "张俯瞰地球的云图。",
+              "rule": "plain",
+              "display_start": 48,
+              "display_end": 57,
+              "spoken_start": 48,
+              "spoken_end": 57,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b01",
+              "original": "1960年",
+              "expanded": "一九六零年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b01",
+              "original": "78",
+              "expanded": "七十八",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b01",
+              "original": "22000",
+              "expanded": "两万二千",
+              "rule": "number"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b02",
+          "raw_text": "1978年Nimbus-7卫星升空，借助微波与红外遥感穿透云层，首次实现对极地海冰面积与高层大气的全球连续监测。",
+          "display": "1978年Nimbus-7卫星升空，借助微波与红外遥感穿透云层，首次实现对极地海冰面积与高层大气的全球连续监测。",
+          "spoken": "一九七八年Nimbus-7卫星升空，借助微波与红外遥感穿透云层，首次实现对极地海冰面积与高层大气的全球连续监测。",
+          "est_dur_ms": 10208,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "1978年",
+              "spoken_text": "一九七八年",
+              "rule": "year",
+              "display_start": 0,
+              "display_end": 5,
+              "spoken_start": 0,
+              "spoken_end": 5,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "Nimbus-7",
+              "spoken_text": "Nimbus-7",
+              "rule": "ascii_tech_preserved",
+              "display_start": 5,
+              "display_end": 13,
+              "spoken_start": 5,
+              "spoken_end": 13,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "卫星升空，借助微波与红外遥感穿透云层，首次实现对极地海冰面积与高层大气的全球连续监测。",
+              "spoken_text": "卫星升空，借助微波与红外遥感穿透云层，首次实现对极地海冰面积与高层大气的全球连续监测。",
+              "rule": "plain",
+              "display_start": 13,
+              "display_end": 56,
+              "spoken_start": 13,
+              "spoken_end": 56,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "1978年",
+              "expanded": "一九七八年",
+              "rule": "year"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b03",
+          "raw_text": "地面站精度高但分布稀疏，卫星覆盖全球却需反演定标；两者互相校验，彻底改写了大气科学的观测格局。",
+          "display": "地面站精度高但分布稀疏，卫星覆盖全球却需反演定标；两者互相校验，彻底改写了大气科学的观测格局。",
+          "spoken": "地面站精度高但分布稀疏，卫星覆盖全球却需反演定标；两者互相校验，彻底改写了大气科学的观测格局。",
+          "est_dur_ms": 8958,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "地面站精度高但分布稀疏，卫星覆盖全球却需反演定标；两者互相校验，彻底改写了大气科学的观测格局。",
+              "spoken_text": "地面站精度高但分布稀疏，卫星覆盖全球却需反演定标；两者互相校验，彻底改写了大气科学的观测格局。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 47,
+              "spoken_start": 0,
+              "spoken_end": 47,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch04",
+      "title": "",
+      "audio_hash": "c07e21aecf4ce99a01bdf304c55c114157db020f83f0dd17d078553d1b95bcca",
+      "est_total_dur_ms": 27708,
+      "beats": [
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b01",
+          "raw_text": "地球气候系统多余热量的九成以上都藏在海洋里，可过去百年间，人类对两千米深海的温度变化几乎一无所知。",
+          "display": "地球气候系统多余热量的九成以上都藏在海洋里，可过去百年间，人类对两千米深海的温度变化几乎一无所知。",
+          "spoken": "地球气候系统多余热量的九成以上都藏在海洋里，可过去百年间，人类对两千米深海的温度变化几乎一无所知。",
+          "est_dur_ms": 9583,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "地球气候系统多余热量的九成以上都藏在海洋里，可过去百年间，人类对两千米深海的温度变化几乎一无所知。",
+              "spoken_text": "地球气候系统多余热量的九成以上都藏在海洋里，可过去百年间，人类对两千米深海的温度变化几乎一无所知。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 49,
+              "spoken_start": 0,
+              "spoken_end": 49,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b02",
+          "raw_text": "2000年国际Argo计划正式启动，约4000台自主剖面浮标散布大洋，每10天自动下潜至2000米深海采集温盐剖面。",
+          "display": "2000年国际Argo计划正式启动，约4000台自主剖面浮标散布大洋，每10天自动下潜至2000米深海采集温盐剖面。",
+          "spoken": "二零零零年国际Argo计划正式启动，约四千台自主剖面浮标散布大洋，每十天自动下潜至两千米深海采集温盐剖面。",
+          "est_dur_ms": 10000,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "2000年",
+              "spoken_text": "二零零零年",
+              "rule": "year",
+              "display_start": 0,
+              "display_end": 5,
+              "spoken_start": 0,
+              "spoken_end": 5,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "国际Argo计划正式启动，约",
+              "spoken_text": "国际Argo计划正式启动，约",
+              "rule": "plain",
+              "display_start": 5,
+              "display_end": 19,
+              "spoken_start": 5,
+              "spoken_end": 19,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "4000",
+              "spoken_text": "四千",
+              "rule": "number",
+              "display_start": 19,
+              "display_end": 23,
+              "spoken_start": 19,
+              "spoken_end": 21,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s003",
+              "beat_id": "b02",
+              "display_text": "台自主剖面浮标散布大洋，每",
+              "spoken_text": "台自主剖面浮标散布大洋，每",
+              "rule": "plain",
+              "display_start": 23,
+              "display_end": 36,
+              "spoken_start": 21,
+              "spoken_end": 34,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s004",
+              "beat_id": "b02",
+              "display_text": "10",
+              "spoken_text": "十",
+              "rule": "number",
+              "display_start": 36,
+              "display_end": 38,
+              "spoken_start": 34,
+              "spoken_end": 35,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s005",
+              "beat_id": "b02",
+              "display_text": "天自动下潜至",
+              "spoken_text": "天自动下潜至",
+              "rule": "plain",
+              "display_start": 38,
+              "display_end": 44,
+              "spoken_start": 35,
+              "spoken_end": 41,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s006",
+              "beat_id": "b02",
+              "display_text": "2000",
+              "spoken_text": "两千",
+              "rule": "number",
+              "display_start": 44,
+              "display_end": 48,
+              "spoken_start": 41,
+              "spoken_end": 43,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s007",
+              "beat_id": "b02",
+              "display_text": "米深海采集温盐剖面。",
+              "spoken_text": "米深海采集温盐剖面。",
+              "rule": "plain",
+              "display_start": 48,
+              "display_end": 58,
+              "spoken_start": 43,
+              "spoken_end": 53,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "2000年",
+              "expanded": "二零零零年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "4000",
+              "expanded": "四千",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b02",
+              "original": "10",
+              "expanded": "十",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b02",
+              "original": "2000",
+              "expanded": "两千",
+              "rule": "number"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b03",
+          "raw_text": "浮标上浮后经卫星实时回传数据，让科学家第一次看清深海热含量持续累积的完整三维图景。",
+          "display": "浮标上浮后经卫星实时回传数据，让科学家第一次看清深海热含量持续累积的完整三维图景。",
+          "spoken": "浮标上浮后经卫星实时回传数据，让科学家第一次看清深海热含量持续累积的完整三维图景。",
+          "est_dur_ms": 8125,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "浮标上浮后经卫星实时回传数据，让科学家第一次看清深海热含量持续累积的完整三维图景。",
+              "spoken_text": "浮标上浮后经卫星实时回传数据，让科学家第一次看清深海热含量持续累积的完整三维图景。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 41,
+              "spoken_start": 0,
+              "spoken_end": 41,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch05",
+      "title": "",
+      "audio_hash": "675cebe182ce28b4663dc4b2d718c541adf965982984715af944ab0ab500f3c1",
+      "est_total_dur_ms": 29375,
+      "beats": [
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b01",
+          "raw_text": "面对海陆空海量异构数据，现代气象学引入再分析技术，把物理动力学方程与全球观测同化融合，重构逐小时气候场。",
+          "display": "面对海陆空海量异构数据，现代气象学引入再分析技术，把物理动力学方程与全球观测同化融合，重构逐小时气候场。",
+          "spoken": "面对海陆空海量异构数据，现代气象学引入再分析技术，把物理动力学方程与全球观测同化融合，重构逐小时气候场。",
+          "est_dur_ms": 10000,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "面对海陆空海量异构数据，现代气象学引入再分析技术，把物理动力学方程与全球观测同化融合，重构逐小时气候场。",
+              "spoken_text": "面对海陆空海量异构数据，现代气象学引入再分析技术，把物理动力学方程与全球观测同化融合，重构逐小时气候场。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 52,
+              "spoken_start": 0,
+              "spoken_end": 52,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b02",
+          "raw_text": "依据世界气象组织与哥白尼服务局公报，2024年全球平均地表温度较1850年至1900年基线高出约1.55摄氏度。",
+          "display": "依据世界气象组织与哥白尼服务局公报，2024年全球平均地表温度较1850年至1900年基线高出约1.55摄氏度。",
+          "spoken": "依据世界气象组织与哥白尼服务局公报，二零二四年全球平均地表温度较一八五零年至一九零零年基线高出约一点五五摄氏度。",
+          "est_dur_ms": 11250,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "依据世界气象组织与哥白尼服务局公报，",
+              "spoken_text": "依据世界气象组织与哥白尼服务局公报，",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 18,
+              "spoken_start": 0,
+              "spoken_end": 18,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "2024年",
+              "spoken_text": "二零二四年",
+              "rule": "year",
+              "display_start": 18,
+              "display_end": 23,
+              "spoken_start": 18,
+              "spoken_end": 23,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "全球平均地表温度较",
+              "spoken_text": "全球平均地表温度较",
+              "rule": "plain",
+              "display_start": 23,
+              "display_end": 32,
+              "spoken_start": 23,
+              "spoken_end": 32,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s003",
+              "beat_id": "b02",
+              "display_text": "1850年",
+              "spoken_text": "一八五零年",
+              "rule": "year",
+              "display_start": 32,
+              "display_end": 37,
+              "spoken_start": 32,
+              "spoken_end": 37,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s004",
+              "beat_id": "b02",
+              "display_text": "至",
+              "spoken_text": "至",
+              "rule": "plain",
+              "display_start": 37,
+              "display_end": 38,
+              "spoken_start": 37,
+              "spoken_end": 38,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s005",
+              "beat_id": "b02",
+              "display_text": "1900年",
+              "spoken_text": "一九零零年",
+              "rule": "year",
+              "display_start": 38,
+              "display_end": 43,
+              "spoken_start": 38,
+              "spoken_end": 43,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s006",
+              "beat_id": "b02",
+              "display_text": "基线高出约",
+              "spoken_text": "基线高出约",
+              "rule": "plain",
+              "display_start": 43,
+              "display_end": 48,
+              "spoken_start": 43,
+              "spoken_end": 48,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s007",
+              "beat_id": "b02",
+              "display_text": "1.55",
+              "spoken_text": "一点五五",
+              "rule": "number",
+              "display_start": 48,
+              "display_end": 52,
+              "spoken_start": 48,
+              "spoken_end": 52,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s008",
+              "beat_id": "b02",
+              "display_text": "摄氏度。",
+              "spoken_text": "摄氏度。",
+              "rule": "plain",
+              "display_start": 52,
+              "display_end": 56,
+              "spoken_start": 52,
+              "spoken_end": 56,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "2024年",
+              "expanded": "二零二四年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "1850年",
+              "expanded": "一八五零年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "1900年",
+              "expanded": "一九零零年",
+              "rule": "year"
+            },
+            {
+              "beat_id": "b02",
+              "original": "1.55",
+              "expanded": "一点五五",
+              "rule": "number"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b03",
+          "raw_text": "单年突破阈值并不等同长期协定失效，但它敲响了警钟，说明全球能量收支失衡正在加速显现。",
+          "display": "单年突破阈值并不等同长期协定失效，但它敲响了警钟，说明全球能量收支失衡正在加速显现。",
+          "spoken": "单年突破阈值并不等同长期协定失效，但它敲响了警钟，说明全球能量收支失衡正在加速显现。",
+          "est_dur_ms": 8125,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "单年突破阈值并不等同长期协定失效，但它敲响了警钟，说明全球能量收支失衡正在加速显现。",
+              "spoken_text": "单年突破阈值并不等同长期协定失效，但它敲响了警钟，说明全球能量收支失衡正在加速显现。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 42,
+              "spoken_start": 0,
+              "spoken_end": 42,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch06",
+      "title": "",
+      "audio_hash": "e420b10d2d32c4d0d46436642803d4c5fe3ebafece8a691d45084d2f48d85451",
+      "est_total_dur_ms": 27708,
+      "beats": [
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b01",
+          "raw_text": "回望175年历程，人类从手工抄写百叶箱读数出发，一步步建起涵盖地面、高山、太空与深海的立体感知网络。",
+          "display": "回望175年历程，人类从手工抄写百叶箱读数出发，一步步建起涵盖地面、高山、太空与深海的立体感知网络。",
+          "spoken": "回望一七五年历程，人类从手工抄写百叶箱读数出发，一步步建起涵盖地面、高山、太空与深海的立体感知网络。",
+          "est_dur_ms": 9375,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "回望",
+              "spoken_text": "回望",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 2,
+              "spoken_start": 0,
+              "spoken_end": 2,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s001",
+              "beat_id": "b01",
+              "display_text": "175年",
+              "spoken_text": "一七五年",
+              "rule": "year",
+              "display_start": 2,
+              "display_end": 6,
+              "spoken_start": 2,
+              "spoken_end": 6,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s002",
+              "beat_id": "b01",
+              "display_text": "历程，人类从手工抄写百叶箱读数出发，一步步建起涵盖地面、高山、太空与深海的立体感知网络。",
+              "spoken_text": "历程，人类从手工抄写百叶箱读数出发，一步步建起涵盖地面、高山、太空与深海的立体感知网络。",
+              "rule": "plain",
+              "display_start": 6,
+              "display_end": 50,
+              "spoken_start": 6,
+              "spoken_end": 50,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b01",
+              "original": "175年",
+              "expanded": "一七五年",
+              "rule": "year"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b02",
+          "raw_text": "今天约1/3的极端天气归因与农业风险评估，都直接依托这套长序列、可溯源的公开气候基准数据。",
+          "display": "今天约1/3的极端天气归因与农业风险评估，都直接依托这套长序列、可溯源的公开气候基准数据。",
+          "spoken": "今天约三分之一的极端天气归因与农业风险评估，都直接依托这套长序列、可溯源的公开气候基准数据。",
+          "est_dur_ms": 8958,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "今天约",
+              "spoken_text": "今天约",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 3,
+              "spoken_start": 0,
+              "spoken_end": 3,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "1/3",
+              "spoken_text": "三分之一",
+              "rule": "fraction",
+              "display_start": 3,
+              "display_end": 6,
+              "spoken_start": 3,
+              "spoken_end": 7,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "的极端天气归因与农业风险评估，都直接依托这套长序列、可溯源的公开气候基准数据。",
+              "spoken_text": "的极端天气归因与农业风险评估，都直接依托这套长序列、可溯源的公开气候基准数据。",
+              "rule": "plain",
+              "display_start": 6,
+              "display_end": 45,
+              "spoken_start": 7,
+              "spoken_end": 46,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "1/3",
+              "expanded": "三分之一",
+              "rule": "fraction"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b03",
+          "raw_text": "科学观测的价值不在制造焦虑，而在于把看不见的长期趋势转化为清晰坐标，帮人类做出更理性的公共决策。",
+          "display": "科学观测的价值不在制造焦虑，而在于把看不见的长期趋势转化为清晰坐标，帮人类做出更理性的公共决策。",
+          "spoken": "科学观测的价值不在制造焦虑，而在于把看不见的长期趋势转化为清晰坐标，帮人类做出更理性的公共决策。",
+          "est_dur_ms": 9375,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b03_s000",
+              "beat_id": "b03",
+              "display_text": "科学观测的价值不在制造焦虑，而在于把看不见的长期趋势转化为清晰坐标，帮人类做出更理性的公共决策。",
+              "spoken_text": "科学观测的价值不在制造焦虑，而在于把看不见的长期趋势转化为清晰坐标，帮人类做出更理性的公共决策。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 48,
+              "spoken_start": 0,
+              "spoken_end": 48,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    }
+  ],
+  "review_polyphones": [
+    "ch01/b01:度",
+    "ch01/b01:给",
+    "ch01/b01:量",
+    "ch01/b02:度",
+    "ch01/b02:数",
+    "ch01/b03:度",
+    "ch01/b03:差",
+    "ch01/b03:重",
+    "ch01/b03:校",
+    "ch02/b01:度",
+    "ch02/b02:度",
+    "ch02/b02:数",
+    "ch02/b03:据",
+    "ch03/b01:传",
+    "ch03/b03:度",
+    "ch03/b03:相",
+    "ch03/b03:校",
+    "ch04/b01:量",
+    "ch04/b01:度",
+    "ch04/b03:传",
+    "ch04/b03:数",
+    "ch04/b03:据",
+    "ch04/b03:量",
+    "ch05/b01:量",
+    "ch05/b01:数",
+    "ch05/b01:据",
+    "ch05/b01:重",
+    "ch05/b02:据",
+    "ch05/b02:度",
+    "ch05/b03:长",
+    "ch05/b03:量",
+    "ch06/b01:数",
+    "ch06/b02:长",
+    "ch06/b02:数",
+    "ch06/b02:据",
+    "ch06/b03:长"
+  ]
+}

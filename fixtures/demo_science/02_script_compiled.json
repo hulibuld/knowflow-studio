@@ -1,0 +1,252 @@
+{
+  "schema_version": "1.0",
+  "job_id": "demo_science",
+  "source_sha256": "32d3aca02bc36ebf4109a8ed99ce2eded39b1b6ab5202bd8dfb5f19d47dbfc7f",
+  "chars_per_sec": 4.8,
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "title": "",
+      "audio_hash": "4366fa49383126543651b8a457bc95aa1cac61533adf44efc54f4991c87bb92b",
+      "est_total_dur_ms": 22084,
+      "beats": [
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b01",
+          "raw_text": "晴朗的白天天空呈现澄澈蔚蓝，背后并非空气本身带有蓝色色素，而是1871年瑞利勋爵揭示的大气分子散射规律在起作用。",
+          "display": "晴朗的白天天空呈现澄澈蔚蓝，背后并非空气本身带有蓝色色素，而是1871年瑞利勋爵揭示的大气分子散射规律在起作用。",
+          "spoken": "晴朗的白天天空呈现澄澈蔚蓝，背后并非空气本身带有蓝色色素，而是一八七一年瑞利勋爵揭示的大气分子散射规律在起作用。",
+          "est_dur_ms": 11042,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "晴朗的白天天空呈现澄澈蔚蓝，背后并非空气本身带有蓝色色素，而是",
+              "spoken_text": "晴朗的白天天空呈现澄澈蔚蓝，背后并非空气本身带有蓝色色素，而是",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 31,
+              "spoken_start": 0,
+              "spoken_end": 31,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s001",
+              "beat_id": "b01",
+              "display_text": "1871年",
+              "spoken_text": "一八七一年",
+              "rule": "year",
+              "display_start": 31,
+              "display_end": 36,
+              "spoken_start": 31,
+              "spoken_end": 36,
+              "pron_override": null
+            },
+            {
+              "span_id": "b01_s002",
+              "beat_id": "b01",
+              "display_text": "瑞利勋爵揭示的大气分子散射规律在起作用。",
+              "spoken_text": "瑞利勋爵揭示的大气分子散射规律在起作用。",
+              "rule": "plain",
+              "display_start": 36,
+              "display_end": 56,
+              "spoken_start": 36,
+              "spoken_end": 56,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b01",
+              "original": "1871年",
+              "expanded": "一八七一年",
+              "rule": "year"
+            }
+          ]
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b02",
+          "raw_text": "可见光中蓝光波长约450纳米，红光波长约650纳米；按波长四次方反比公式计算，蓝光散射效率约是红光的4.4倍。",
+          "display": "可见光中蓝光波长约450纳米，红光波长约650纳米；按波长四次方反比公式计算，蓝光散射效率约是红光的4.4倍。",
+          "spoken": "可见光中蓝光波长约四百五十纳米，红光波长约六百五十纳米；按波长四次方反比公式计算，蓝光散射效率约是红光的四点四倍。",
+          "est_dur_ms": 11042,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "可见光中蓝光波长约",
+              "spoken_text": "可见光中蓝光波长约",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 9,
+              "spoken_start": 0,
+              "spoken_end": 9,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s001",
+              "beat_id": "b02",
+              "display_text": "450",
+              "spoken_text": "四百五十",
+              "rule": "number",
+              "display_start": 9,
+              "display_end": 12,
+              "spoken_start": 9,
+              "spoken_end": 13,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s002",
+              "beat_id": "b02",
+              "display_text": "纳米，红光波长约",
+              "spoken_text": "纳米，红光波长约",
+              "rule": "plain",
+              "display_start": 12,
+              "display_end": 20,
+              "spoken_start": 13,
+              "spoken_end": 21,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s003",
+              "beat_id": "b02",
+              "display_text": "650",
+              "spoken_text": "六百五十",
+              "rule": "number",
+              "display_start": 20,
+              "display_end": 23,
+              "spoken_start": 21,
+              "spoken_end": 25,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s004",
+              "beat_id": "b02",
+              "display_text": "纳米；按波长四次方反比公式计算，蓝光散射效率约是红光的",
+              "spoken_text": "纳米；按波长四次方反比公式计算，蓝光散射效率约是红光的",
+              "rule": "plain",
+              "display_start": 23,
+              "display_end": 50,
+              "spoken_start": 25,
+              "spoken_end": 52,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s005",
+              "beat_id": "b02",
+              "display_text": "4.4",
+              "spoken_text": "四点四",
+              "rule": "number",
+              "display_start": 50,
+              "display_end": 53,
+              "spoken_start": 52,
+              "spoken_end": 55,
+              "pron_override": null
+            },
+            {
+              "span_id": "b02_s006",
+              "beat_id": "b02",
+              "display_text": "倍。",
+              "spoken_text": "倍。",
+              "rule": "plain",
+              "display_start": 53,
+              "display_end": 55,
+              "spoken_start": 55,
+              "spoken_end": 57,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": [
+            {
+              "beat_id": "b02",
+              "original": "450",
+              "expanded": "四百五十",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b02",
+              "original": "650",
+              "expanded": "六百五十",
+              "rule": "number"
+            },
+            {
+              "beat_id": "b02",
+              "original": "4.4",
+              "expanded": "四点四",
+              "rule": "number"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "title": "",
+      "audio_hash": "5e7acf1eebd2c00d24acafd8cc1e875115a8b82c6a36828242005a93f6838e7e",
+      "est_total_dur_ms": 18333,
+      "beats": [
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b01",
+          "raw_text": "正午太阳高度角大，阳光穿过大气层路径较短，被密集散射的蓝光从四面八方映入人眼，构成蓝色天穹。",
+          "display": "正午太阳高度角大，阳光穿过大气层路径较短，被密集散射的蓝光从四面八方映入人眼，构成蓝色天穹。",
+          "spoken": "正午太阳高度角大，阳光穿过大气层路径较短，被密集散射的蓝光从四面八方映入人眼，构成蓝色天穹。",
+          "est_dur_ms": 8750,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b01_s000",
+              "beat_id": "b01",
+              "display_text": "正午太阳高度角大，阳光穿过大气层路径较短，被密集散射的蓝光从四面八方映入人眼，构成蓝色天穹。",
+              "spoken_text": "正午太阳高度角大，阳光穿过大气层路径较短，被密集散射的蓝光从四面八方映入人眼，构成蓝色天穹。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 46,
+              "spoken_start": 0,
+              "spoken_end": 46,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b02",
+          "raw_text": "到了黄昏日落，阳光斜射穿过更厚大气，蓝光在途中早已被散射消耗，波长更长的红橙光穿透抵达地面，染红晚霞。",
+          "display": "到了黄昏日落，阳光斜射穿过更厚大气，蓝光在途中早已被散射消耗，波长更长的红橙光穿透抵达地面，染红晚霞。",
+          "spoken": "到了黄昏日落，阳光斜射穿过更厚大气，蓝光在途中早已被散射消耗，波长更长的红橙光穿透抵达地面，染红晚霞。",
+          "est_dur_ms": 9583,
+          "allow_fast": false,
+          "spans": [
+            {
+              "span_id": "b02_s000",
+              "beat_id": "b02",
+              "display_text": "到了黄昏日落，阳光斜射穿过更厚大气，蓝光在途中早已被散射消耗，波长更长的红橙光穿透抵达地面，染红晚霞。",
+              "spoken_text": "到了黄昏日落，阳光斜射穿过更厚大气，蓝光在途中早已被散射消耗，波长更长的红橙光穿透抵达地面，染红晚霞。",
+              "rule": "plain",
+              "display_start": 0,
+              "display_end": 51,
+              "spoken_start": 0,
+              "spoken_end": 51,
+              "pron_override": null
+            }
+          ],
+          "pron_overrides": [],
+          "tn_changes": []
+        }
+      ]
+    }
+  ],
+  "review_polyphones": [
+    "ch01/b02:长",
+    "ch01/b02:率",
+    "ch02/b01:度",
+    "ch02/b02:长"
+  ]
+}

@@ -1,0 +1,63 @@
+# KnowFlow Studio Offline Demo Storyboard (Rayleigh Scattering)
+chapters:
+  - chapter_id: ch01
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3000
+        payload:
+          primitive: editorial_card
+          title: 瑞利散射核心机制
+          subtitle: 物理光学基础
+          bullets:
+            - 分子尺寸远小于可见光波段
+            - 光强随波长四次方快速衰减
+      - beat_id: b02
+        primitive_min_dur_ms: 3000
+        payload:
+          primitive: data_chart
+          chart_type: bar
+          title: 蓝光与红光波长对比
+          unit_label: 纳米
+          is_illustrative: false
+          source_quotes:
+            - "可见光谱中，蓝光波长约450纳米，红光波长约650纳米。"
+          points:
+            - label: 蓝光
+              value: 450
+            - label: 红光
+              value: 650
+  - chapter_id: ch02
+    theme_id: editorial_light
+    beats:
+      - beat_id: b01
+        primitive_min_dur_ms: 3000
+        payload:
+          primitive: split_compare
+          title: 正午蓝天与黄昏晚霞
+          left_heading: 正午直射
+          left_items:
+            - 大气光学路径较短
+            - 短波散射充盈视野
+          right_heading: 黄昏斜射
+          right_items:
+            - 大气光学路径拉长
+            - 红橙长波穿透抵达
+      - beat_id: b02
+        primitive_min_dur_ms: 3000
+        payload:
+          primitive: timeline_cycle
+          title: 光线穿越大气四步
+          nodes:
+            - label: 阶段一
+              title: 太阳入射
+              detail: 包含全波段光谱
+            - label: 阶段二
+              title: 分子碰撞
+              detail: 触发瑞利散射
+            - label: 阶段三
+              title: 短波偏折
+              detail: 途中大幅衰减
+            - label: 阶段四
+              title: 长波直达
+              detail: 形成晚霞色彩

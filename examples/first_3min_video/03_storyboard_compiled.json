@@ -1,0 +1,446 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "source_sha256": "cbafa2b86f9992b3e217f933faf1f08a6ee08065f2615e022c265f1014ea388e",
+  "chapters": [
+    {
+      "chapter_id": "ch01",
+      "visual_hash": "7d1c7cefc8d5546c77e876b07f7ccdb04dd54ec3fd7271c6d7907d98d84f7bb3",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "如何给地球量体温",
+            "subtitle": "气候观测史导言",
+            "bullets": [
+              "陆海空多源仪器协同测温",
+              "175年长序列奠定定量基准"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "evidence_doc",
+            "source_title": "HadCRUT 仪器观测基线（1850年）",
+            "quote_body": "现代全球地表温度序列通常以1850年为仪器观测基线，整合了陆地百叶箱与商船海面测温记录。",
+            "citation_note": "Hadley Centre / CRU"
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch01",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "split_compare",
+            "title": "早期观测局限与改进",
+            "left_heading": "早期站点",
+            "right_heading": "网格重构",
+            "left_items": [
+              "偏重欧美航线",
+              "仪器口径不统一"
+            ],
+            "right_items": [
+              "空间插值纠偏",
+              "历史读数均一化"
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch02",
+      "visual_hash": "19e036d2f9ed7c1d57322bb43a9b798807cd2f3628fd28780dfd4ee751e11fee",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "莫纳罗亚高山站",
+            "subtitle": "1958 连续观测起点",
+            "bullets": [
+              "远离局地污染源的高海拔选址",
+              "红外分析仪逐日追踪碳浓度"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "data_chart",
+            "chart_type": "bar",
+            "title": "大气二氧化碳浓度跃升",
+            "unit_label": "ppm",
+            "unit_scale": null,
+            "is_illustrative": false,
+            "source_quotes": [
+              "1958年观测初期，大气二氧化碳年均浓度约为315ppm；至2024年，莫纳罗亚年均浓度已攀升至约422ppm，增幅超过34%。"
+            ],
+            "points": [
+              {
+                "label": "1958年",
+                "value": 315.0
+              },
+              {
+                "label": "2024年",
+                "value": 422.0
+              }
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch02",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "地球呼吸的季节锯齿",
+            "subtitle": "碳循环生物节律",
+            "bullets": [
+              "春夏植被光合作用拉低浓度",
+              "秋冬落叶分解推高大气读数"
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch03",
+      "visual_hash": "6e162d8a698637f2c9b6a85e210b9c483e59c546216b84f51c6defcf593b43e2",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "timeline_cycle",
+            "title": "太空遥感关键里程碑",
+            "nodes": [
+              {
+                "label": "1960",
+                "title": "TIROS-1 升空",
+                "detail": "首颗气象卫星传回云图"
+              },
+              {
+                "label": "1978",
+                "title": "Nimbus-7 运行",
+                "detail": "微波红外监测极地海冰"
+              },
+              {
+                "label": "现代",
+                "title": "多星协同组网",
+                "detail": "全天候追踪辐射收支"
+              }
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "evidence_doc",
+            "source_title": "早期卫星遥感档案（1960—1978）",
+            "quote_body": "1960年4月1日，美国发射世界首颗气象卫星TIROS-1，在轨78天传回超过22000张云图。",
+            "citation_note": "NASA / NOAA Historical Archive"
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch03",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "split_compare",
+            "title": "地面站与卫星遥感互补",
+            "left_heading": "地面站点",
+            "right_heading": "遥感卫星",
+            "left_items": [
+              "原位直接测量精度高",
+              "海洋极地覆盖稀疏"
+            ],
+            "right_items": [
+              "全球无缝空间覆盖",
+              "需交叉定标反演"
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch04",
+      "visual_hash": "4f6911af8d1a99f80fb4bca531261ec8e7b110e5c73048cb444ce0fb07c6cab9",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "海洋是最大储热库",
+            "subtitle": "气候系统热量分布",
+            "bullets": [
+              "吸收超九成气候系统额外热量",
+              "传统船测难以覆盖深层海水"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "data_chart",
+            "chart_type": "bar",
+            "title": "Argo 浮标网规模参数",
+            "unit_label": "规模",
+            "unit_scale": null,
+            "is_illustrative": false,
+            "source_quotes": [
+              "2000年启动的国际Argo计划在全球布放约4000台自主剖面浮标，每10天潜入2000米深海并上浮回传温盐数据。"
+            ],
+            "points": [
+              {
+                "label": "浮标数量(台)",
+                "value": 4000.0
+              },
+              {
+                "label": "下潜深度(米)",
+                "value": 2000.0
+              }
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch04",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "timeline_cycle",
+            "title": "Argo 浮标十日循环",
+            "nodes": [
+              {
+                "label": "第1天",
+                "title": "漂移下潜",
+                "detail": "随洋流巡航千米深层"
+              },
+              {
+                "label": "第9天",
+                "title": "潜至两千米",
+                "detail": "开启温盐剖面采样"
+              },
+              {
+                "label": "第10天",
+                "title": "上浮回传",
+                "detail": "经卫星发送观测数据"
+              }
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch05",
+      "visual_hash": "08d0549bc4129cc52b798195a1de4603c36ef00c12f625a8ce7273fb3a712f09",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "再分析数据同化技术",
+            "subtitle": "ERA5 物理融合引擎",
+            "bullets": [
+              "结合大气动力学方程与实测",
+              "生成全球逐小时网格气候场"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "evidence_doc",
+            "source_title": "WMO / 哥白尼 2024 年度公报",
+            "quote_body": "2024年全球平均地表温度较1850年至1900年工业化前均值高出约1.55摄氏度。",
+            "citation_note": "WMO / Copernicus C3S 2024"
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch05",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "split_compare",
+            "title": "单年阈值与长期温升",
+            "left_heading": "单年突破",
+            "right_heading": "长期均值",
+            "left_items": [
+              "受厄尔尼诺等年际波动叠加",
+              "发出清晰加速预警信号"
+            ],
+            "right_items": [
+              "巴黎协定按二十年滑动评估",
+              "仍取决于后续减排路径"
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    },
+    {
+      "chapter_id": "ch06",
+      "visual_hash": "1e4aaa677702ac084d76b0fa0cde0d232c8acd67451b32d70f082898f9533004",
+      "theme_id": "editorial_light",
+      "beats": [
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b01",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "timeline_cycle",
+            "title": "175年立体观测网演进",
+            "nodes": [
+              {
+                "label": "1850",
+                "title": "百叶箱与商船",
+                "detail": "开启仪器测温基线"
+              },
+              {
+                "label": "1958",
+                "title": "莫纳罗亚碳站",
+                "detail": "确立基林曲线"
+              },
+              {
+                "label": "1960",
+                "title": "气象卫星组网",
+                "detail": "实现全球太空遥感"
+              },
+              {
+                "label": "2000",
+                "title": "Argo 深海浮标",
+                "detail": "补齐海洋热储拼图"
+              }
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b02",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "公开基准赋能科学决策",
+            "subtitle": "从数据到行动",
+            "bullets": [
+              "支撑极端天气归因分析",
+              "服务农业水利与防灾规划"
+            ]
+          },
+          "sfx_cue": null
+        },
+        {
+          "chapter_id": "ch06",
+          "beat_id": "b03",
+          "primitive_min_dur_ms": 3500,
+          "variant": null,
+          "approved": false,
+          "protected": false,
+          "payload": {
+            "primitive": "editorial_card",
+            "title": "观测照亮长期趋势",
+            "subtitle": "结语",
+            "bullets": [
+              "客观数据替代情绪化争论",
+              "清晰坐标指引理性公共治理"
+            ]
+          },
+          "sfx_cue": null
+        }
+      ]
+    }
+  ],
+  "illustrative_chart_ratio": 0.0,
+  "warnings": []
+}

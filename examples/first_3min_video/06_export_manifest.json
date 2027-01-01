@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "prod_mode": false,
+  "hardsub_enabled": false,
+  "ai_label_enabled": true,
+  "fps": 30,
+  "width": 960,
+  "height": 540,
+  "video_duration_ms": 180000,
+  "audio_duration_ms": 180000,
+  "final_mp4_path": "final.mp4",
+  "final_mp4_sha256": "05649d04d2716e8f846be5be40d92e3092bfb994b4127816561adf381a06e01d",
+  "captions_ass_path": "captions.ass",
+  "captions_srt_path": "captions.srt",
+  "qa_report_path": "qa_report.json",
+  "loudnorm": {
+    "input_i": -22.41,
+    "input_tp": -14.45,
+    "input_lra": 0.3,
+    "input_thresh": -32.41,
+    "target_offset": -0.05,
+    "output_i": -15.97,
+    "output_tp": -8.05,
+    "normalization_type": "linear"
+  },
+  "qa_passed": true,
+  "warnings": [
+    "QA#5 (whitelist_aware_freeze): 1 non-whitelisted freeze interval(s) > 2.5s detected"
+  ]
+}

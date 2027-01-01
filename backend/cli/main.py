@@ -1,4 +1,4 @@
-"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`, `knowflow assets`, `knowflow compile-script`, `knowflow compile-storyboard`, `knowflow voice`, `knowflow align`, `knowflow render`)."""
+"""KnowFlow Studio CLI entrypoint (`knowflow setup`, `knowflow doctor`, `knowflow run`, `knowflow retake`, and per-stage commands)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from backend import __version__
 from backend.cli.setup import add_setup_subparser
 from backend.core.asset_pack import add_assets_subparser
 from backend.core.hardware import format_doctor_report, report_to_dict, run_hardware_probe
+from backend.stages.orchestrator import add_retake_subparser, add_run_subparser
 from backend.stages.s2_script_compiler import add_compile_script_subparser
 from backend.stages.s3_storyboard_compiler import add_compile_storyboard_subparser
 from backend.stages.s4_voice import add_voice_subparser
@@ -41,6 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_setup_subparser(subparsers)
     add_assets_subparser(subparsers)
+    add_run_subparser(subparsers)
+    add_retake_subparser(subparsers)
     add_compile_script_subparser(subparsers)
     add_compile_storyboard_subparser(subparsers)
     add_voice_subparser(subparsers)

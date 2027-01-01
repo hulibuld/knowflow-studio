@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "job_id": "first_3min_video",
+  "created_at": "2027-01-01T07:51:15.749518+00:00",
+  "updated_at": "2027-01-01T07:51:44.537287+00:00",
+  "stage_timings_ms": {
+    "s5_align": 120,
+    "s6_render": 3614,
+    "s6_export": 25040
+  },
+  "cost": {
+    "max_cost_usd": null,
+    "spent_usd": 0.0,
+    "remaining_usd": null,
+    "call_count": 0,
+    "by_category_usd": {}
+  },
+  "cost_entries": [],
+  "warnings": [],
+  "events": []
+}

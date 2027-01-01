@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "title": "为什么天空是蓝色的？瑞利散射的物理机制",
+  "replayed_stages": [
+    "s2_script",
+    "s3_storyboard",
+    "s4_voice"
+  ],
+  "executed_stages": [
+    "s5_align",
+    "s6_render",
+    "s6_export"
+  ],
+  "files": {
+    "01_source.md": "2c40ccebfad7227742c39c8372b0e9a63fd3836bec509e543fe09ef690e457b0",
+    "02_script.md": "32d3aca02bc36ebf4109a8ed99ce2eded39b1b6ab5202bd8dfb5f19d47dbfc7f",
+    "03_storyboard.yaml": "05374203cd9d998fcd2bd293f0f6287c1dc460cec0b6e76b500409e835066fd8",
+    "02_script_compiled.json": "b351f552eb64187ecf765036f6d92558c8b88d14c41894348e7e50795e449715",
+    "03_storyboard_compiled.json": "de710fd8ce1dd35a1b31a6bdd297126d4be85fab727c0bdd74ae43f89e1f0ba1",
+    "04_voice_manifest.json": "fc7ce6e323161bbb69ad76b93ff516b5dcebb31bc1a37d7ed27e56007d6920ea",
+    "asset_manifest.json": "bf9dbae1a590380d8db9ccf25700330022ce3c501045b39d7eea98cb0d46d6e9",
+    "audio/ch01.wav": "dbff2c7ab607ebe253083b3796af6e32b0f74ae0bb3fdebf0185016b9362b6a0",
+    "audio/ch02.wav": "f5b7da6d7ac563a46a680fffb7465a4b16c40cedc3cefec19acf56c8cdc023ee"
+  }
+}
