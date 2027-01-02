@@ -8,7 +8,7 @@
 
 ## 决策
 1. **双层 AI 标识**：
-   - **视觉显式层（M1-5a）**：由 `templates/subtitle_style.json` 的 `ai_badge` 配置驱动，默认强制渲染右上角可见角标（`AI 辅助生成`）并将其坐标框纳入多点 `check_frames` 碰撞盒，上报 `ai_label_enabled: true`。
+   - **视觉显式层（M1-5a）**：由 `backend/assets/subtitle_style.json` 的 `ai_badge` 配置驱动，默认强制渲染右上角可见角标（`AI 辅助生成`）并将其坐标框纳入多点 `check_frames` 碰撞盒，上报 `ai_label_enabled: true`。
    - **封装隐式层（M1-6）**：在 `final.mp4` 容器元数据（`comment` / `encoder`）写入结构化 AI 生成声明，由 `ffprobe` 在 QA 环节自动校验。
 2. **结构化声纹授权留痕**：自定义音色强制 `--confirm-voice-consent`，持久化 `{voice_id, speaker, confirmed_at, consent_version, proof_ref_sha256}`，并在日志与 `telemetry.json` 中经 `scrubber` 强制脱敏 `voice_id`。
 3. **MIT 主仓与素材许可隔离**：

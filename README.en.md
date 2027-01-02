@@ -13,8 +13,8 @@
 The core package requires **zero PyTorch** and **zero headless browser** dependencies, installs in under 60 seconds, and runs an offline end-to-end demo with no API keys:
 
 ```bash
-# 1. Install core dependencies (uv recommended; or `pip install -e ".[dev]"`)
-uv sync
+# 1. Install core dependencies (uv + lockfile recommended; add `--extra dev` for tests, or use `pip install -e ".[dev]"`)
+uv sync --frozen
 
 # 2. Prepare offline CC0 base audio pack (preview plan first with `--dry-run`)
 uv run knowflow setup --skip-render --skip-fonts
@@ -26,7 +26,7 @@ uv run knowflow doctor
 uv run knowflow run --demo --job-dir ./jobs/demo_out
 ```
 
-> **Windows PowerShell / `cmd.exe`**: Run `uv sync` and `uv run knowflow ...` directly (or activate `.venv\Scripts\activate` and invoke `knowflow ...`). If your host FFmpeg lacks `libass`, `--demo` automatically falls back to sidecar subtitles (`--no-hardsub`) and still exports `final.mp4` + `captions.ass` / `captions.srt`.
+> **Platform & Python notes**: On Windows PowerShell / `cmd.exe`, run `uv sync --frozen` and `uv run knowflow ...` directly (or activate `.venv\Scripts\activate` and invoke `knowflow ...`). The core package supports Python `>=3.10` (including 3.15); for optional local speech extras (`--extra asr` / `--extra aligner`, which depend on `qwen-asr==0.0.6` and `nagisa==0.2.11`), use Python `3.11–3.14` (for example `uv sync --python 3.12 --extra asr`). If your host FFmpeg lacks `libass`, `--demo` automatically falls back to sidecar subtitles (`--no-hardsub`) and still exports `final.mp4` + `captions.ass` / `captions.srt`.
 
 ### Common Workflow Commands
 

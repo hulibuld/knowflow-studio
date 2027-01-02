@@ -40,7 +40,7 @@ jobs:
         run: uv python install ${{ matrix.python-version }}
 
       - name: Sync core + dev dependencies
-        run: uv sync --python ${{ matrix.python-version }} --extra dev
+        run: uv sync --frozen --python ${{ matrix.python-version }} --extra dev
 
       - name: Quickstart 4-step smoke (setup -> doctor -> run --demo)
         run: |
@@ -74,7 +74,7 @@ jobs:
           enable-cache: true
 
       - name: Sync core + dev dependencies
-        run: uv sync --python 3.12 --extra dev
+        run: uv sync --frozen --python 3.12 --extra dev
 
       - name: Run M2 and M3 test suites on native macOS
         run: uv run python -m unittest discover -s tests -p "test_m[23]_*.py" -v
@@ -93,7 +93,7 @@ jobs:
           enable-cache: true
 
       - name: Sync core + dev dependencies
-        run: uv sync --python 3.12 --extra dev
+        run: uv sync --frozen --python 3.12 --extra dev
 
       - name: Run M3 Agent Skill & OSS Hygiene tests on native Windows
         run: uv run python -m unittest tests.test_m3_1_agent_skill tests.test_m3_2_oss_release_hygiene -v

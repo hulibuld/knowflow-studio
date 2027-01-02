@@ -13,8 +13,8 @@
 核心包零 PyTorch、零无头浏览器依赖，60 秒内即可安装完成并零 API 密钥跑通离线 Demo：
 
 ```bash
-# 1. 安装核心依赖（推荐使用 uv；也可用 pip install -e ".[dev]"）
-uv sync
+# 1. 安装核心依赖（推荐使用 uv + 锁文件；开发环境可加 --extra dev，也可用 pip install -e ".[dev]"）
+uv sync --frozen
 
 # 2. 准备离线 CC0 基础音频包（预览计划可先加 --dry-run）
 uv run knowflow setup --skip-render --skip-fonts
@@ -26,7 +26,7 @@ uv run knowflow doctor
 uv run knowflow run --demo --job-dir ./jobs/demo_out
 ```
 
-> **Windows PowerShell / `cmd.exe`**：可直接运行 `uv sync` 与 `uv run knowflow ...`（或先激活 `.venv\Scripts\activate` 后直接执行 `knowflow ...`）。如果宿主机 FFmpeg 未编入 `libass`，Demo 会自动回退为外挂字幕（`--no-hardsub`）并正常导出 `final.mp4` + `captions.ass` / `captions.srt`。
+> **平台与 Python 版本说明**：Windows PowerShell / `cmd.exe` 可直接运行 `uv sync --frozen` 与 `uv run knowflow ...`（或先激活 `.venv\Scripts\activate` 后直接执行 `knowflow ...`）。核心包支持 Python `>=3.10`（含 3.15）；如需安装本地语音可选包（`--extra asr` / `--extra aligner`，依赖 `qwen-asr==0.0.6` 与 `nagisa==0.2.11`），建议使用 Python `3.11–3.14`（如 `uv sync --python 3.12 --extra asr`）。如果宿主机 FFmpeg 未编入 `libass`，Demo 会自动回退为外挂字幕（`--no-hardsub`）并正常导出 `final.mp4` + `captions.ass` / `captions.srt`。
 
 ### 常用工作流命令
 

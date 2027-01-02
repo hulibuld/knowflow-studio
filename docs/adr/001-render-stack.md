@@ -9,7 +9,7 @@ KnowFlow Studio 需要将 5+1 图文科普原语稳定渲染为 `1920x1080` CFR�
 ## 决策
 1. **预设主栈**：`Playwright + CDP`（硬件加速优先，无头浏览器按纯帧号 `frame / fps` 驱动逐帧截图 + 管道直喂 FFmpeg），以降低 Node/React 构建链维护成本并直接复用原生 DOM 布局测量（`await document.fonts.ready` + `check_frames` 溢出/碰撞检测）。
 2. **唯一备选**：`Remotion`（仅当 `S0-2` 同场实测中 `Playwright+CDP` 未达标时切换，切换后立即锁定唯一栈，绝不维护双渲染引擎）。
-3. **共享字幕契约**：无论胜出栈为何，均强制读取 `templates/subtitle_style.json` 计算 1/2 行底部安全区与右上角 AI 角标碰撞盒。
+3. **共享字幕契约**：无论胜出栈为何，均强制读取 `backend/assets/subtitle_style.json` 计算 1/2 行底部安全区与右上角 AI 角标碰撞盒。
 
 ## `S0-2` Go/No-Go 实测门槛（待在目标渲染节点执行）
 - 样本：30s `1920x1080` 含 OFL 中文字体、多步 CSS 动效与 `data_chart` 图表。
